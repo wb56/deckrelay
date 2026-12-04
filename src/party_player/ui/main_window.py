@@ -3853,7 +3853,6 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         """Arrange the single preparation widget tree for the active presentation."""
         mixer = self._mixer_panel
         plan_status = self.__dict__.get("_automatic_plan_status")
-        plan_button = self.__dict__.get("_automatic_plan_button")
         if compact:
             mixer.grid_columnconfigure(0, weight=1, uniform="")
             mixer.grid_columnconfigure(1, weight=0, uniform="")
@@ -3866,9 +3865,8 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                 self._preparation_queue_status,
                 self._preparation_automatic_status,
             ]
-            status_widgets.extend(
-                widget for widget in (plan_status, plan_button) if widget is not None
-            )
+            if plan_status is not None:
+                status_widgets.append(plan_status)
             for row, widget in enumerate(status_widgets, start=1):
                 widget.grid_configure(row=row, column=0, columnspan=4, pady=1)
             self._preparation_playback_group.grid_configure(
@@ -3900,11 +3898,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             widget.grid_configure(row=1, column=column, columnspan=1, pady=(2, 10))
         if plan_status is not None:
             plan_status.grid_configure(
-                row=2, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
-            )
-        if plan_button is not None:
-            plan_button.grid_configure(
-                row=2, column=3, columnspan=1, padx=12, pady=(0, 10), sticky="e"
+                row=2, column=0, columnspan=4, padx=12, pady=(0, 10), sticky="ew"
             )
         self._preparation_playback_group.grid_configure(
             row=1, column=0, columnspan=1, padx=(12, 6), pady=(4, 6), sticky="nsew"
