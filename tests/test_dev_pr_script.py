@@ -141,6 +141,10 @@ if ($args[0] -eq 'pr' -and $args[1] -eq 'view') {
 if ($args[0] -eq 'pr' -and $args[1] -eq 'checks') {
     if ($scenario -eq 'gates-running') { '[{"name":"quality","state":"IN_PROGRESS","bucket":"pending"}]' }
     elseif ($scenario -eq 'gates-failed') { '[{"name":"quality","state":"FAILURE","bucket":"fail"}]' }
+    elseif ($scenario -eq 'gates-area-skipped') { '[{"name":"quality","state":"SUCCESS","bucket":"pass"},{"name":"real-formats","state":"SKIPPED","bucket":"skipping"}]' }
+    elseif ($scenario -eq 'gates-quality-skipped') { '[{"name":"quality","state":"SKIPPED","bucket":"skipping"}]' }
+    elseif ($scenario -eq 'gates-quality-missing') { '[{"name":"static","state":"SUCCESS","bucket":"pass"}]' }
+    elseif ($scenario -eq 'gates-other-skipped') { '[{"name":"quality","state":"SUCCESS","bucket":"pass"},{"name":"security","state":"SKIPPED","bucket":"skipping"}]' }
     else { '[{"name":"quality","state":"SUCCESS","bucket":"pass"}]' }
     exit 0
 }
@@ -279,7 +283,7 @@ def test_preflight_and_merge_share_readiness_failures(
         ("permissions", "publish", "BLOCKED"),
         ("gates-running", "gates", "BLOCKED"),
         ("gates-failed", "gates", "FAIL"),
-        ("conflict", "merge", "Mergefähigkeit"),
+        ("conflict", "merge", "MergefÃ¤higkeit"),
         ("protection", "merge", "Branch-Protection"),
         ("rules-effective", "merge", "Ruleset"),
         ("rules-ambiguous", "merge", "wirksame GitHub-Regeln"),
@@ -438,3 +442,36 @@ def test_merge_requires_confirmation_but_preflight_does_not(
     assert merge.returncode == 3
     assert "ConfirmMerge" in combined(merge)
     assert not Path(env["FAKE_MERGE_FILE"]).exists()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "exit_code"),
+    [
+        ("gates-area-skipped", 0),
+        ("gates-quality-skipped", 3),
+        ("gates-quality-missing", 3),
+        ("gates-other-skipped", 3),
+    ],
+)
+def test_gates_require_quality_success_before_accepting_skipped_areas(
+    repository: Path, tmp_path: Path, scenario: str, exit_code: int
+) -> None:
+    gh, env = write_fake_gh(tmp_path)
+    env["FAKE_GH_SCENARIO"] = scenario
+    result = run(
+        "-Action",
+        "gates",
+        "-RepositoryRoot",
+        str(repository),
+        "-GitHubExecutable",
+        str(gh),
+        "-Repository",
+        "acme/project",
+        "-PrNumber",
+        "7",
+        "-ExpectedHeadSha",
+        "a" * 40,
+        cwd=repository,
+        env=env,
+    )
+    assert result.returncode == exit_code
