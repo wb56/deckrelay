@@ -283,7 +283,7 @@ def test_preflight_and_merge_share_readiness_failures(
         ("permissions", "publish", "BLOCKED"),
         ("gates-running", "gates", "BLOCKED"),
         ("gates-failed", "gates", "FAIL"),
-        ("conflict", "merge", "MergefÃ¤higkeit"),
+        ("conflict", "merge", "Mergefähigkeit"),
         ("protection", "merge", "Branch-Protection"),
         ("rules-effective", "merge", "Ruleset"),
         ("rules-ambiguous", "merge", "wirksame GitHub-Regeln"),
