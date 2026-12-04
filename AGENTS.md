@@ -64,6 +64,13 @@ Prefer `scripts/Invoke-DevTests.ps1` and use the project interpreter
 regression groups dynamically from `scripts/test-groups.psd1`; do not duplicate group
 names in rules.
 
+Choose local checks by change scope and risk and run them for a coherent set of changes,
+not after each intermediate edit. Reuse existing tests; add tests when they provide concrete
+value, especially for error-prone logic and bug fixes. Pure prose needs no program tests
+or separate code review. Executable configuration and tooling require appropriate checks.
+Codex implements and verifies; use Copilot only as needed for read-only analysis or review
+in Ask mode, especially for complex or high-risk changes.
+
 ### T1
 
 - Run the immediately affected tests with the `quick` profile and the narrowest useful
@@ -77,9 +84,9 @@ names in rules.
 
 - Run the relevant affected-area tests, using a declared `regression` group when one
   matches the change.
-- Run `.\.venv\Scripts\python.exe -m ruff check src tests`.
-- Run `.\.venv\Scripts\python.exe -m black --check src tests`.
-- Run `.\.venv\Scripts\python.exe -m mypy src\party_player`.
+- For Python changes, run the relevant static checks with the project interpreter:
+  `-m ruff check src tests`, `-m black --check src tests`, and `-m mypy src\party_player`.
+  For other changes, select checks appropriate to the affected files and behavior.
 - Perform the resolution/DPI acceptance required by the GUI guidelines only for
   relevant GUI changes.
 - Perform the dependency-license review only for dependency changes.
@@ -106,9 +113,13 @@ perform mutating Git or GitHub operations; see `.github/copilot-instructions.md`
   performs unsupported work.
 - Preserve Git autonomy B3 and work on an unambiguous feature branch, preferably in an
   isolated worktree. Protect unrelated worktrees, branches and local changes.
-- Bind technical review and explicit owner approval separately to the PR number and full
-  current head SHA. Recheck both after every head change; neither replaces formal GitHub
-  review requirements.
+- Bundle related changes in one focused PR. The owner decides whether to merge; a concrete
+  development assignment may already authorize it. Without authorization, stop after T3.
+- Do not require extra attestations, labels, standardized approval comments or repeated
+  owner approval for each head SHA. Never invent reviews or approvals.
+- `preflight` checks technical readiness without granting merge authorization. Invoke
+  `merge -ConfirmMerge` only with owner authorization; it checks gates, effective GitHub
+  protections and mergeability and binds the merge to the expected full head SHA.
 - Merge only after all required security and quality gates succeed. After merge, verify
   the main-integrity gate for the merge commit.
 - The script's `cleanup` action deletes only an eligible local `feature/*` branch and
