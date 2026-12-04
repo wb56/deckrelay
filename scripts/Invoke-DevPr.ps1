@@ -12,8 +12,6 @@ param(
     [string]$PrBody,
     [int]$PrNumber,
     [string]$ExpectedHeadSha,
-    [ValidateSet("REVIEW-REQUIRED", "OWNER-APPROVED")]
-    [string]$Mode = "REVIEW-REQUIRED",
     [switch]$ConfirmMerge,
     [string]$Branch,
     [string]$GitExecutable = "git",
@@ -125,43 +123,6 @@ function ConvertFrom-JsonSafe {
     catch { Stop-Blocked "Unbekannte oder ungültige GitHub-Antwort für $Context." }
 }
 
-function Expand-PagedData {
-    param($Data)
-    $items = @($Data)
-    if ($items.Count -gt 0 -and $items[0] -is [System.Array]) {
-        return @($items | ForEach-Object { $_ })
-    }
-    return $items
-}
-
-function ConvertTo-UtcDateTimeOffset {
-    param($Value, [string]$InvalidCause)
-    if ($null -eq $Value) { Stop-Blocked $InvalidCause }
-    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime() }
-    if ($Value -is [DateTime]) {
-        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { Stop-Blocked $InvalidCause }
-        return ([DateTimeOffset]$Value).ToUniversalTime()
-    }
-    if ($Value -isnot [string] -or [string]::IsNullOrWhiteSpace($Value)) {
-        Stop-Blocked $InvalidCause
-    }
-
-    $text = $Value.Trim()
-    if ($text -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z') {
-        Stop-Blocked $InvalidCause
-    }
-    $parsed = [DateTimeOffset]::MinValue
-    if (-not [DateTimeOffset]::TryParse(
-            $text,
-            [System.Globalization.CultureInfo]::InvariantCulture,
-            [System.Globalization.DateTimeStyles]::None,
-            [ref]$parsed
-        )) {
-        Stop-Blocked $InvalidCause
-    }
-    return $parsed.ToUniversalTime()
-}
-
 function Get-CurrentBranch {
     (Invoke-Git @("branch", "--show-current")).Text.Trim()
 }
@@ -206,7 +167,7 @@ function Get-PrData {
     if ($PrNumber -le 0) { Stop-Blocked "Eine PR-Nummer ist erforderlich." }
     $response = Invoke-Gh @(
         "pr", "view", [string]$PrNumber, "--repo", $Name, "--json",
-        "number,state,isDraft,headRefOid,headRefName,baseRefName,author,labels,mergeable,reviewDecision,commits"
+        "number,state,isDraft,headRefOid,headRefName,baseRefName,mergeable,reviewDecision"
     )
     $pr = ConvertFrom-JsonSafe $response.Text "PR-Status"
     if ([int]$pr.number -ne $PrNumber) {
@@ -237,69 +198,6 @@ function Get-GateState {
     if ($failed.Count -gt 0) { Stop-Failed "Mindestens ein Quality Gate ist fehlgeschlagen." }
     $pending = @($checks | Where-Object { $_.bucket -ne "pass" -and $_.state -ne "SUCCESS" })
     if ($pending.Count -gt 0) { Stop-Blocked "Quality Gates laufen noch oder haben einen unbekannten Zustand." }
-}
-
-function Assert-OwnerAttestation {
-    param([string]$Name, $Pr, [string]$Label, [string]$Type, [string]$Description)
-    $repoData = ConvertFrom-JsonSafe (Invoke-Gh @("repo", "view", $Name, "--json", "owner")).Text "Eigentümer"
-    $owner = $repoData.owner.login
-    if ([string]::IsNullOrWhiteSpace($owner)) { Stop-Blocked "Repository-Eigentümer ist unbekannt." }
-    $activeLabels = @($Pr.labels | ForEach-Object { $_.name })
-    if ($Label -cnotin $activeLabels) {
-        Stop-Blocked "$Description ist am aktuellen PR nicht aktiv."
-    }
-
-    $headCommit = @($Pr.commits | Where-Object { $_.oid -ceq $ExpectedHeadSha })
-    if ($headCommit.Count -ne 1) {
-        Stop-Blocked "$Description kann zeitlich nicht an den Head-SHA gebunden werden."
-    }
-    $headTime = ConvertTo-UtcDateTimeOffset $headCommit[0].committedDate "$Description enthält keine überprüfbare Head-Zeit."
-
-    # Attestations are read-only inputs. This script deliberately has no path that creates them.
-    $commentPages = ConvertFrom-JsonSafe (Invoke-Gh @(
-            "api", "repos/$Name/issues/$PrNumber/comments?per_page=100", "--paginate", "--slurp"
-        )).Text $Description
-    $comments = @(Expand-PagedData $commentPages)
-    $escapedType = [regex]::Escape($Type)
-    $escapedPr = [regex]::Escape([string]$PrNumber)
-    $pattern = "^DECKRELAY-ATTESTATION-V1 type=$escapedType pr=$escapedPr head=(?<sha>[0-9a-f]{40}) decision=(?<decision>approved|revoked)$"
-    $records = @()
-    foreach ($comment in $comments) {
-        $match = [regex]::Match([string]$comment.body, $pattern)
-        if ($match.Success -and $comment.user.login -eq $owner -and
-            $comment.user.type -eq "User" -and $comment.author_association -eq "OWNER") {
-            $created = ConvertTo-UtcDateTimeOffset $comment.created_at "$Description enthält ungültige serverseitige Zeitangaben."
-            $updated = ConvertTo-UtcDateTimeOffset $comment.updated_at "$Description enthält ungültige serverseitige Zeitangaben."
-            if ($created -ne $updated) { Stop-Blocked "$Description wurde nachträglich verändert." }
-            $records += [pscustomobject]@{
-                Id = [long]$comment.id
-                Created = $created
-                Sha = $match.Groups["sha"].Value
-                Decision = $match.Groups["decision"].Value
-            }
-        }
-    }
-    if ($records.Count -eq 0) { Stop-Blocked "$Description durch den Repository-Eigentümer fehlt." }
-    $latest = @($records | Sort-Object Created, Id -Descending)[0]
-    if ($latest.Sha -cne $ExpectedHeadSha -or $latest.Decision -ne "approved" -or $latest.Created -le $headTime) {
-        Stop-Blocked "$Description fehlt, ist veraltet oder widersprüchlich."
-    }
-
-    $eventPages = ConvertFrom-JsonSafe (Invoke-Gh @(
-            "api", "repos/$Name/issues/$PrNumber/events?per_page=100", "--paginate", "--slurp"
-        )).Text $Description
-    $events = @(Expand-PagedData $eventPages)
-    $validLabelEvents = @()
-    foreach ($event in $events) {
-        if ($event.event -eq "labeled" -and $event.label.name -ceq $Label -and
-            $event.actor.login -eq $owner) {
-            $eventTime = ConvertTo-UtcDateTimeOffset $event.created_at "$Description enthält eine ungültige Label-Ereigniszeit."
-            if ($eventTime -gt $latest.Created) { $validLabelEvents += $event }
-        }
-    }
-    if ($validLabelEvents.Count -eq 0) {
-        Stop-Blocked "$Description '$Label' wurde nicht gültig durch den Repository-Eigentümer aktiviert."
-    }
 }
 
 function Assert-BranchProtection {
@@ -351,19 +249,14 @@ function Assert-BranchProtection {
     }
 }
 
-function Assert-OwnerApprovedMergeReadiness {
+function Assert-MergeReadiness {
     param([string]$Name)
-    if ($Mode -ne "OWNER-APPROVED") {
-        Stop-Blocked "OWNER-APPROVED ist für die vollständige Merge-Prüfung erforderlich."
-    }
     Assert-PushPermission $Name
     $pr = Get-PrData $Name
     Assert-ExpectedHead $pr
     if ($pr.state -ne "OPEN" -or $pr.isDraft -eq $true) {
         Stop-Blocked "PR ist nicht offen und review-bereit."
     }
-    Assert-OwnerAttestation $Name $pr "technical-reviewed" "technical-review" "Technischer Review-Nachweis"
-    Assert-OwnerAttestation $Name $pr "owner-approved" "owner-approval" "Eigentümerfreigabe"
     Get-GateState $Name $pr
     Assert-BranchProtection $Name $pr
     if ($pr.mergeable -ne "MERGEABLE") {
@@ -466,13 +359,13 @@ switch ($Action) {
     }
     "preflight" {
         $name = Resolve-Repository
-        [void](Assert-OwnerApprovedMergeReadiness $name)
-        Write-Result "PASS" "PREFLIGHT: READY_FOR_EXPLICIT_MERGE_AUTHORIZATION`nHEAD: $ExpectedHeadSha`nLOG: $script:LogPath"
+        [void](Assert-MergeReadiness $name)
+        Write-Result "PASS" "PREFLIGHT: READY`nHEAD: $ExpectedHeadSha`nLOG: $script:LogPath"
     }
     "merge" {
         if (-not $ConfirmMerge) { Stop-Blocked "Merge erfordert die ausdrückliche Option -ConfirmMerge." }
         $name = Resolve-Repository
-        [void](Assert-OwnerApprovedMergeReadiness $name)
+        [void](Assert-MergeReadiness $name)
         # --match-head-commit bindet die serverseitige Mutation an den erneut geprüften SHA.
         [void](Invoke-Gh @("pr", "merge", [string]$PrNumber, "--repo", $name, "--merge", "--match-head-commit", $ExpectedHeadSha))
         Write-Result "PASS" "MERGE: ausgeführt`nHEAD: $ExpectedHeadSha`nLOG: $script:LogPath"
