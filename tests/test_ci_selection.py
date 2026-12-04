@@ -135,3 +135,17 @@ def test_quality_requires_exactly_the_planned_results(
         check=False,
     )
     assert (completed.returncode == 0) is passes
+
+
+def test_workflow_keeps_all_jobs_and_selection_outputs() -> None:
+    workflow = (ROOT / ".github/workflows/quality.yml").read_text(encoding="utf-8")
+    jobs = [
+        line.strip()
+        for line in workflow.split("jobs:\n", 1)[1].splitlines()
+        if line.startswith("  ") and not line.startswith("   ") and line.strip()
+    ]
+    assert jobs == ["changes:", "static:", "tests:", "real-formats:", "quality:"]
+    changes = workflow.split("  changes:\n", 1)[1].split("\n  static:\n", 1)[0]
+    for key in ("static", "run_tests", "formats", "tests"):
+        assert "      " + key + ": ${{ steps.select.outputs." + key + " }}" in changes
+    assert "./scripts/Select-CiTests.ps1 @arguments" in changes

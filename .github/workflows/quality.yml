@@ -21,7 +21,71 @@ jobs:
       static: ${{ steps.select.outputs.static }}
       run_tests: ${{ steps.select.outputs.run_tests }}
       formats: ${{ steps.select.outputs.formats }}
-      tests:
+      tests: ${{ steps.select.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select affected tests
+        id: select
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $arguments = @{}
+          if ($env:EVENT_NAME -eq 'push') {
+            # PR evidence is reused; main does not repeat the test suite.
+            $arguments.MainPush = $true
+          }
+          elseif ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $arguments.Full = $true
+          }
+          else {
+            if ($env:BASE_SHA -notmatch '^[0-9a-f]{40}$' -or $env:HEAD_SHA -notmatch '^[0-9a-f]{40}$') {
+              throw 'Missing pull request SHAs.'
+            }
+            $arguments.Paths = @(git -c core.quotePath=true diff --no-renames --name-only "$($env:BASE_SHA)...$($env:HEAD_SHA)")
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot determine changed files.' }
+          }
+          $plan = ./scripts/Select-CiTests.ps1 @arguments | ConvertFrom-Json
+          foreach ($key in @('static', 'run_tests', 'formats')) {
+            "$key=$($plan.$key)" >> $env:GITHUB_OUTPUT
+          }
+          "tests=$(ConvertTo-Json -InputObject @($plan.tests) -Compress)" >> $env:GITHUB_OUTPUT
+          "Selected tests: $($plan.tests -join ', '); real formats: $($plan.formats)" >> $env:GITHUB_STEP_SUMMARY
+
+  static:
+    needs: changes
+    if: needs.changes.outputs.static == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install project and pinned development tools
+        run: python -m pip install -e ".[dev]"
+
+      - name: Ruff
+        run: python -m ruff check src tests
+
+      - name: Black
+        run: python -m black --check src tests
+
+      - name: MyPy
+        run: python -m mypy src/party_player
+
+  tests:
     needs: changes
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: windows-latest
