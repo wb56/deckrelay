@@ -186,6 +186,21 @@ def test_mixer_component_emits_explicit_presentation_values() -> None:
     assert masters == [0.6]
 
 
+def test_preparation_mixer_omits_automatic_adjust_action_in_both_layouts() -> None:
+    signature = inspect.signature(MixerPanel.__init__)
+    source = inspect.getsource(MixerPanel.__init__)
+
+    assert "on_automatic_plan" not in signature.parameters
+    assert "Automatik anpassen…" not in source
+
+
+def test_queue_keeps_new_automatic_preview_action() -> None:
+    source = inspect.getsource(MainWindow.show_automatic_status)
+
+    assert '"Neue Automatik…"' in source
+    assert "_show_automatic_preview" in inspect.getsource(MainWindow._show_automatic_preview)
+
+
 @pytest.mark.parametrize(
     "state,menu,retry,confirm",
     [
@@ -594,6 +609,7 @@ class TestResponsiveLayoutPolicyExtractionContract:
 def test_preparation_groups_switch_between_large_and_compact_without_recreation() -> None:
     window = object.__new__(MainWindow)
     window._mixer_panel = PreparationGridDouble()
+    window._automatic_plan_status = GridConfigureDouble()
     window._preparation_status_group = GridConfigureDouble()
     window._preparation_mode_status = GridConfigureDouble()
     window._preparation_source_status = GridConfigureDouble()
@@ -608,6 +624,7 @@ def test_preparation_groups_switch_between_large_and_compact_without_recreation(
     assert window._preparation_playback_group.grid_values["column"] == 0
     assert window._preparation_safety_group.grid_values["column"] == 1
     assert window._preparation_status_group.grid_values["columnspan"] == 2
+    assert window._automatic_plan_status.grid_values["columnspan"] == 4
 
     window._layout_preparation_content(compact=True)
     groups = (
@@ -619,6 +636,7 @@ def test_preparation_groups_switch_between_large_and_compact_without_recreation(
     assert [group.grid_values["row"] for group in groups] == [1, 2, 3, 4]
     assert {group.grid_values["column"] for group in groups} == {0}
     assert window._preparation_status_group.grid_values["columnspan"] == 1
+    assert window._automatic_plan_status.grid_values["columnspan"] == 4
 
 
 def test_resize_schedules_only_presentation_work() -> None:
