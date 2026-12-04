@@ -90,7 +90,11 @@ in Ask mode, especially for complex or high-risk changes.
 - Perform the resolution/DPI acceptance required by the GUI guidelines only for
   relevant GUI changes.
 - Perform the dependency-license review only for dependency changes.
-- Do not run the full suite unless the change risk or a project gate requires it.
+- Pure documentation/text changes need no program tests. Small GUI changes use GUI
+  tests; audio/cue changes use audio tests; database/migration changes use database tests.
+  Combine selections for mixed changes. FFmpeg is needed only for real-format tests.
+- Run the full suite only for an explicit cross-cutting risk or before a release;
+  reuse successful equivalent checks without repeating them.
 
 ### T3
 
@@ -100,8 +104,9 @@ in Ask mode, especially for complex or high-risk changes.
 
 ### T4
 
-- After integration or a push to `main`, the `Windows quality gates` workflow is the
-  main-integrity evidence.
+- After integration or a push to `main`, `Windows quality gates` records a lightweight
+  status check and reuses PR evidence; it does not repeat program tests. This is not a
+  new full-suite result. Use a manual workflow run for full/release acceptance.
 
 ## Git and pull-request workflow
 
