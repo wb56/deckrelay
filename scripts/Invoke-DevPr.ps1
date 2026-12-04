@@ -196,7 +196,16 @@ function Get-GateState {
     if ($checks.Count -eq 0) { Stop-Blocked "Keine Quality Gates für den Head-SHA gefunden." }
     $failed = @($checks | Where-Object { $_.bucket -eq "fail" -or $_.state -in @("FAILURE", "ERROR", "CANCELLED") })
     if ($failed.Count -gt 0) { Stop-Failed "Mindestens ein Quality Gate ist fehlgeschlagen." }
-    $pending = @($checks | Where-Object { $_.bucket -ne "pass" -and $_.state -ne "SUCCESS" })
+    $quality = @($checks | Where-Object { $_.name -eq "quality" })
+    if ($quality.Count -ne 1 -or $quality[0].state -ne "SUCCESS" -or $quality[0].bucket -ne "pass") {
+        Stop-Blocked "Der Sammelcheck quality fehlt oder ist nicht erfolgreich."
+    }
+    # Only the aggregate may authorize intentionally skipped area jobs.
+    $pending = @($checks | Where-Object {
+        $areaSkipped = $_.name -in @("static", "tests", "real-formats") -and
+            $_.state -eq "SKIPPED" -and $_.bucket -eq "skipping"
+        -not $areaSkipped -and $_.bucket -ne "pass" -and $_.state -ne "SUCCESS"
+    })
     if ($pending.Count -gt 0) { Stop-Blocked "Quality Gates laufen noch oder haben einen unbekannten Zustand." }
 }
 

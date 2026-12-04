@@ -40,9 +40,44 @@ Bitte nutze dafur die Issue-Templates im Reiter "Issues".
   `.\.venv\Scripts\python.exe -m ruff check src tests`,
   `.\.venv\Scripts\python.exe -m black --check src tests` und
   `.\.venv\Scripts\python.exe -m mypy src\party_player`.
-- CI ist die breite automatische Prüfung (T3). Erfolgreiche lokale Prüfungen und CI-Läufe
+- CI prüft die betroffenen Bereiche automatisch (T3). Erfolgreiche lokale Prüfungen und CI-Läufe
   ohne sachlichen Anlass nicht wiederholen. Keine lokale Vollsuite nur zur CI-Dopplung.
-  Nach einem Merge liefert T4 den Integritätsnachweis für den Merge-Commit auf `main`.
+  Nach einem Merge liefert T4 einen schlanken Statusnachweis auf `main` und nutzt die
+  PR-Evidenz weiter; dabei laufen keine Programmtests erneut.
+
+## Auswahl der CI-Prüfungen
+
+Der Workflow `Windows quality gates` startet bei jedem PR und schließt immer mit dem
+verlangten Sammelcheck `quality` ab. Schutzregeln bleiben unverändert.
+Auch `Invoke-DevPr.ps1 gates` verlangt einen erfolgreichen `quality`-Check und akzeptiert
+nur dann absichtlich übersprungene Jobs `static`, `tests` und `real-formats`.
+
+| Änderung | Automatische Prüfung im PR |
+| --- | --- |
+| Markdown, Dokumentationstext und Dokumentationsbilder | Keine Programmtests oder Python-Prüfungen |
+| GUI | GUI-Gruppe und vorhandener Test zum geänderten Modul; Python-Prüfungen |
+| Audio/Cue | Audio-/Cue-Gruppe und vorhandener Modultest; Python-Prüfungen |
+| Datenbank/Migration/Repository/Backup | Datenbank-Gruppe und vorhandener Modultest; Python-Prüfungen |
+| Andere Module mit passendem Test | Modultest und Auswahlregression; Python-Prüfungen |
+| Einzelne Testdatei | Diese Testdatei; Python-Prüfungen |
+| CI/Testwerkzeuge | Gezielte Auswahl-/Runner-Tests, gegebenenfalls PR-Werkzeugtests |
+| Gemeinsame Fixtures, Abhängigkeiten oder nicht zuordenbare Änderungen | Breite Suite ohne echte Formate als sichere Rückfallebene |
+| FFmpeg-Decoder/Prozessanbindung oder echte Formattests | Zusätzlich echte Formattests mit FFmpeg/FFprobe |
+
+Die wenigen Gruppen stehen in `scripts/test-groups.psd1`; die einfache Auswahl in
+`scripts/Select-CiTests.ps1`. Mehrere Bereiche werden vereinigt und doppelte Testpfade
+entfernt. Audio-/Cue- und GUI-Tests installieren für sich kein FFmpeg. Nur der Job
+`real-formats` installiert FFmpeg, wenn Decoder-/Formatverarbeitung betroffen ist.
+Ein geänderter Test ohne sein produktives Modul zieht keine weitere Bereichsgruppe nach.
+Bei neuen Modulen und bereichsübergreifenden Verträgen im PR prüfen, ob die automatische
+Auswahl ausreicht. Die Rückfallebene ist für unklare Auswirkungen bewusst breit.
+
+Auf `main` läuft nur die Auswahl mit dem abschließenden `quality`-Status, ohne erneute
+Programmtests oder Toolinstallation. Die erfolgreiche PR-Evidenz wird wiederverwendet;
+dieser Main-Status ist keine erneute funktionale Abnahme. Für einen notwendigen Volltest
+oder vor einem Release den Workflow über **Run workflow** auf dem gewünschten Branch
+starten: Dann laufen statische Prüfungen, alle Tests und echte Formate mit FFmpeg.
+Keine Vollsuite allein zur Bestätigung bereits erfolgreicher gleichwertiger Prüfungen.
 
 Für lokale Testläufe ist `scripts\Invoke-DevTests.ps1` der bevorzugte Einstieg:
 
