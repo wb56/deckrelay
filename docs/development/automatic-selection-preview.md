@@ -30,3 +30,23 @@ Das Ergebnis ist vorläufig: Queue-Eingriffe, neue Wünsche, Metadatenänderunge
 Dateifehler und zwischenzeitlich gespielte Titel können die spätere reale Folge
 verändern. Titel- und Interpretname sind sichere Anzeigedaten; Dateipfade und
 personenbezogene Wunschdaten werden nicht übernommen.
+
+
+## Übernommene E8-Korrekturen aus PR #41
+
+Beim Anhängen bleiben Vorschläge als `AUTOMATIC` mit Priorität 100 gekennzeichnet;
+manuelle Titel, Gastwünsche und Playlists behalten ihren Vorrang. Nach explizitem
+„Neu berechnen“ wird nur mit aktivem Plan und erfolgreich bereitgestelltem
+Automatikpuffer wieder gestartet. Blockiert die Wiederaufnahme, meldet der Dialog
+einen Fehler statt eines erfolgreichen Abschlusses. Vor dem automatischen Start
+werden Crossfader-Schieber und Prozentanzeige auf das startende Deck gesetzt.
+Lange Queue-Titel werden zugunsten der Aktionsknöpfe gekürzt; der Tooltip zeigt
+den vollständigen Text.
+
+Die historischen E8-Ergebnisse aus PR #41 sind keine aktuelle Abnahme dieser
+Korrekturen. Offen bleiben reales Hören von Start, Wiederaufnahme und Übergängen
+mit VLC sowie die Sichtprüfung von Crossfader, Quellenfolge, langen Queue-Titeln,
+Tooltip und erreichbaren Knöpfen. Die Sichtprüfung umfasst normale Fenster bei
+1366 × 768 / 125 %, 1920 × 1080 / 100 % und 1920 × 1080 / 125 % sowie einen
+Monitorwechsel mit anderer Arbeitsfläche/DPI; nutzbare Arbeitsflächen sind dabei
+zu protokollieren. Ein separates E8-Datenbank-Setup ist dafür nicht erforderlich.
