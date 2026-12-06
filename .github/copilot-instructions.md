@@ -5,8 +5,8 @@ contribution, testing, and PR evidence workflow. Follow their quality, security,
 architecture, documentation, and testing requirements; do not duplicate those standards
 here.
 
-- Copilot Free may be used for analysis, tests, and small, explicitly scoped
-  implementations.
+- Codex implements and verifies changes. Use Copilot only as needed for read-only
+  analysis or review in Ask mode; report findings without implementing changes.
 - Do not commit, push, create or publish pull requests, or merge unless the user
   explicitly authorizes that specific operation. Authorization to implement or test is
   not authorization for Git or GitHub changes.

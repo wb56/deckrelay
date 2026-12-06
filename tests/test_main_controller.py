@@ -19,6 +19,11 @@ from tests.main_controller_test_support import (
     build_controller,
 )
 
+from party_player.automatic_selection_plan_recovery import (
+    AutomaticSelectionPlanRecoveryResult,
+    AutomaticSelectionPlanRecoveryResultCode,
+)
+from party_player.automatic_selection_plan_execution import AutomaticSelectionPlanExecutionStatus
 from party_player.audio.fake_backend import FakeAudioBackend
 from party_player.audio_recovery import (
     AudioRecoveryPolicy,
@@ -32,13 +37,32 @@ from party_player.controllers.main_controller import (
     _TransitionAutoloadCoordinator,
 )
 from party_player.database.connection import Database
+from party_player.deck_controller import DeckController
+from party_player.crossfader_service import CrossfaderService
+from party_player.cue_points import CuePointRepository, CuePointService
+from party_player.equalizer_resolver import EqualizerResolver
+from party_player.loudness import LoudnessRepository, LoudnessService
+from party_player.queue_service import QueueService
+from party_player.repositories.equalizer_repository import (
+    EqualizerAssignmentRepository,
+    EqualizerPresetRepository,
+)
+from party_player.repositories.track_repository import TrackRepository
+from party_player.services.library_service import LibraryService
 from party_player.deck_health_monitor import DeckHealthMonitor
 from party_player.emergency_state import DeckHealth, EmergencyStateService, EmergencySystemState
 from party_player.emergency_persistence import EmergencyIncident
 from party_player.emergency_actions import EmergencyActionProfile
 from party_player.emergency_playback import EmergencyPlaybackResult
 from party_player.source_availability_monitor import SourceAvailabilityMonitor
-from party_player.enums import DeckState, PlayerMode, QueueStatus, SessionStatus
+from party_player.enums import (
+    DeckOrigin,
+    DeckState,
+    PlayerMode,
+    QueueSource,
+    QueueStatus,
+    SessionStatus,
+)
 from party_player.models import QueueEntry, SessionRecoverySummary, Track
 from party_player.one_deck_mode import AudioOperatingMode
 from party_player.queue_view_events import QueueViewEvent, QueueViewEventType
@@ -5095,3 +5119,531 @@ def test_automatic_runner_waits_for_queue_ready_commit_before_starting_deck(
 
     assert controller.deck_a.model.state == DeckState.PLAYING
     assert controller._deck_queue_ids["A"] == entry.queue_id
+
+
+def _drain_controller_worker(controller: MainController, completed: Callable[[], bool]) -> None:
+    for _attempt in range(100):
+        controller._drain_background_callbacks()
+        if completed():
+            return
+        sleep(0.01)
+    pytest.fail("Hintergrundaktion wurde nicht abgeschlossen")
+
+
+@pytest.mark.parametrize(
+    ("deck_id", "initial_position", "expected_position"),
+    [("A", 1.0, 0.0), ("A", 0.0, 0.0), ("B", 0.0, 1.0)],
+)
+def test_automatic_start_aligns_crossfader_before_playback(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    deck_id: str,
+    initial_position: float,
+    expected_position: float,
+) -> None:
+    controller, view = build_controller(tmp_path)
+    controller.initialize()
+    controller.set_player_mode(PlayerMode.MANUAL)
+    controller.load_catalog_track(1, deck_id)
+    controller.crossfader.set_position(initial_position)
+    view.show_crossfader(initial_position)
+    deck = controller._deck(deck_id)
+    original_play = deck.play
+    state_at_play: list[tuple[float, float, tuple[float, float]]] = []
+
+    def observe_play() -> None:
+        state_at_play.append(
+            (
+                controller.crossfader.position,
+                view.crossfader_render,
+                controller.crossfader.effective_volumes(),
+            )
+        )
+        original_play()
+
+    monkeypatch.setattr(deck, "play", observe_play)
+
+    controller.start_automatic_queue()
+
+    assert state_at_play
+    position_at_play, visible_position_at_play, volumes_at_play = state_at_play[0]
+    assert position_at_play == pytest.approx(expected_position)
+    assert visible_position_at_play == pytest.approx(expected_position)
+    assert controller.crossfader.position == pytest.approx(expected_position)
+    assert view.crossfader_render == pytest.approx(expected_position)
+    audible_index = 0 if deck_id == "A" else 1
+    muted_index = 1 - audible_index
+    assert volumes_at_play[audible_index] > 0.0
+    assert volumes_at_play[muted_index] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_automatic_start_without_playable_deck_keeps_crossfader_position(
+    tmp_path: Path,
+) -> None:
+    controller, view = build_controller(tmp_path, track_count=0)
+    controller.initialize()
+    controller.crossfader.set_position(0.73)
+    view.show_crossfader(0.73)
+
+    controller.start_automatic_queue()
+
+    assert controller.crossfader.position == pytest.approx(0.73)
+    assert view.crossfader_render == pytest.approx(0.73)
+
+
+def test_manual_playback_does_not_reset_crossfader_position(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    controller.set_player_mode(PlayerMode.MANUAL)
+    controller.load_catalog_track(1, "A")
+    controller.set_crossfader(0.64)
+
+    controller.deck_action("A", "play")
+
+    assert controller.crossfader.position == pytest.approx(0.64)
+
+
+def test_explicit_successful_plan_recalculation_restarts_automatic_runner_and_refill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, view = build_controller(tmp_path)
+    controller.initialize()
+    controller.add_catalog_track_to_queue(1)
+    controller._automatic_run_active = False
+    controller._automatic_run_paused = True
+    active_plan = SimpleNamespace(
+        plan=SimpleNamespace(status=SimpleNamespace(value="ACTIVE"), planned_depth=5)
+    )
+    controller._automatic_plan_ui = SimpleNamespace(
+        recalculate=lambda _plan_id, _revision: AutomaticSelectionPlanRecoveryResult(
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            plan=active_plan,
+        )
+    )
+    refills: list[int] = []
+    monkeypatch.setattr(
+        controller._queue_service,
+        "ensure_automatic_buffer",
+        lambda target: (
+            refills.append(target)
+            or SimpleNamespace(
+                status=AutomaticSelectionPlanExecutionStatus.MATERIALIZED,
+                reason_code=None,
+            )
+        ),
+    )
+    completed: list[bool] = []
+    failed: list[str] = []
+
+    assert controller.request_automatic_plan_action(
+        "recalculate", "plan", 2, lambda: completed.append(True), failed.append
+    )
+    _drain_controller_worker(controller, lambda: bool(completed or failed))
+
+    assert completed == [True]
+    assert failed == []
+    assert refills == [5]
+    assert controller.player_mode is PlayerMode.AUTOMATIC
+    assert controller._automatic_run_active
+    assert not controller._automatic_run_paused
+    assert any(
+        deck.model.state is DeckState.PLAYING for deck in (controller.deck_a, controller.deck_b)
+    )
+
+
+def test_successful_recalculation_reports_failure_when_recovery_gate_blocks_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    controller.add_catalog_track_to_queue(1)
+    controller._automatic_run_active = False
+    controller._automatic_run_paused = True
+    controller._global_audio_recovery_ready_for_release = True
+    active_plan = SimpleNamespace(
+        plan=SimpleNamespace(status=SimpleNamespace(value="ACTIVE"), planned_depth=5)
+    )
+    controller._automatic_plan_ui = SimpleNamespace(
+        recalculate=lambda _plan_id, _revision: AutomaticSelectionPlanRecoveryResult(
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            plan=active_plan,
+        )
+    )
+    monkeypatch.setattr(
+        controller._queue_service,
+        "ensure_automatic_buffer",
+        lambda _target: SimpleNamespace(
+            status=AutomaticSelectionPlanExecutionStatus.MATERIALIZED,
+            reason_code=None,
+        ),
+    )
+    completed: list[bool] = []
+    failed: list[str] = []
+
+    assert controller.request_automatic_plan_action(
+        "recalculate", "plan", 2, lambda: completed.append(True), failed.append
+    )
+    _drain_controller_worker(controller, lambda: bool(completed or failed))
+
+    assert completed == []
+    assert failed == ["Die Automatik konnte nicht sicher wieder aktiviert werden."]
+    assert controller.player_mode is not PlayerMode.AUTOMATIC
+    assert not controller._automatic_run_active
+    assert controller._automatic_run_paused
+
+
+def test_missing_planned_file_stays_paused_until_explicit_recalculation_recovers_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, _view = build_controller(tmp_path, track_count=3)
+    controller.initialize()
+    controller.set_automatic_deck_loading(False)
+    controller.add_catalog_track_to_queue(1)
+    controller.add_catalog_track_to_queue(2)
+    missing = controller._queue_service.entries()[-1]
+    (tmp_path / "song-2.mp3").unlink()
+
+    controller.set_player_mode(PlayerMode.AUTOMATIC)
+
+    missing_entry = controller._queue_service.entry(missing.queue_id)
+    assert missing_entry is not None
+    assert missing_entry.status is QueueStatus.FAILED
+    controller._pause_automatic_queue("Geplante Mediendatei fehlt")
+    assert controller._automatic_run_paused
+    assert not controller._automatic_run_active
+
+    controller._automatic_playback_tick()
+    assert controller._automatic_run_paused
+    assert not controller._automatic_run_active
+
+    active_plan = SimpleNamespace(
+        plan=SimpleNamespace(status=SimpleNamespace(value="ACTIVE"), planned_depth=2)
+    )
+    controller._automatic_plan_ui = SimpleNamespace(
+        recalculate=lambda _plan_id, _revision: AutomaticSelectionPlanRecoveryResult(
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            plan=active_plan,
+        )
+    )
+
+    def refill(_target: int) -> SimpleNamespace:
+        controller._queue_service.add(3, QueueSource.AUTOMATIC)
+        return SimpleNamespace(
+            status=AutomaticSelectionPlanExecutionStatus.MATERIALIZED,
+            reason_code=None,
+        )
+
+    monkeypatch.setattr(controller._queue_service, "ensure_automatic_buffer", refill)
+    completed: list[bool] = []
+    failed: list[str] = []
+
+    assert controller.request_automatic_plan_action(
+        "recalculate", "plan", 2, lambda: completed.append(True), failed.append
+    )
+    _drain_controller_worker(controller, lambda: bool(completed or failed))
+
+    assert completed == [True]
+    assert failed == []
+    assert controller.player_mode is PlayerMode.AUTOMATIC
+    assert controller._automatic_run_active
+    assert not controller._automatic_run_paused
+    assert any(
+        deck.model.state is DeckState.PLAYING for deck in (controller.deck_a, controller.deck_b)
+    )
+    assert controller._queue_service.entry(missing.queue_id).status is QueueStatus.FAILED  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("result_code", "plan"),
+    [
+        (AutomaticSelectionPlanRecoveryResultCode.PERSISTENCE_FAILED, None),
+        (AutomaticSelectionPlanRecoveryResultCode.CONCURRENT_UPDATE, None),
+        (
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            SimpleNamespace(
+                plan=SimpleNamespace(status=SimpleNamespace(value="PAUSED"), planned_depth=5)
+            ),
+        ),
+        (
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            SimpleNamespace(
+                plan=SimpleNamespace(status=SimpleNamespace(value="DRAFT"), planned_depth=5)
+            ),
+        ),
+    ],
+)
+def test_failed_or_unusable_plan_recalculation_remains_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    result_code: AutomaticSelectionPlanRecoveryResultCode,
+    plan: object | None,
+) -> None:
+    controller, view = build_controller(tmp_path)
+    controller.initialize()
+    controller._automatic_run_active = False
+    controller._automatic_run_paused = True
+    controller._automatic_plan_ui = SimpleNamespace(
+        recalculate=lambda _plan_id, _revision: AutomaticSelectionPlanRecoveryResult(
+            result_code, plan=plan
+        )
+    )
+    modes: list[PlayerMode] = []
+    refills: list[int] = []
+    monkeypatch.setattr(controller, "set_player_mode", lambda mode: modes.append(mode))
+    monkeypatch.setattr(
+        controller._queue_service,
+        "ensure_automatic_buffer",
+        lambda target: refills.append(target),
+    )
+    completed: list[bool] = []
+    failed: list[str] = []
+
+    assert controller.request_automatic_plan_action(
+        "recalculate", "plan", 2, lambda: completed.append(True), failed.append
+    )
+    _drain_controller_worker(controller, lambda: bool(completed or failed))
+
+    assert completed == []
+    assert len(failed) == 1
+    assert modes == []
+    assert refills == []
+    assert not controller._automatic_run_active
+    assert controller._automatic_run_paused
+
+
+def test_recalculated_plan_with_unusable_buffer_remains_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    controller._automatic_run_active = False
+    controller._automatic_run_paused = True
+    active_plan = SimpleNamespace(
+        plan=SimpleNamespace(status=SimpleNamespace(value="ACTIVE"), planned_depth=5)
+    )
+    controller._automatic_plan_ui = SimpleNamespace(
+        recalculate=lambda _plan_id, _revision: AutomaticSelectionPlanRecoveryResult(
+            AutomaticSelectionPlanRecoveryResultCode.RECALCULATED,
+            plan=active_plan,
+        )
+    )
+    monkeypatch.setattr(
+        controller._queue_service,
+        "ensure_automatic_buffer",
+        lambda _target: SimpleNamespace(
+            status=AutomaticSelectionPlanExecutionStatus.RECALCULATION_REQUIRED,
+            reason_code="FILE_UNAVAILABLE",
+        ),
+    )
+    modes: list[PlayerMode] = []
+    monkeypatch.setattr(controller, "set_player_mode", lambda mode: modes.append(mode))
+    completed: list[bool] = []
+    failed: list[str] = []
+
+    assert controller.request_automatic_plan_action(
+        "recalculate", "plan", 2, lambda: completed.append(True), failed.append
+    )
+    _drain_controller_worker(controller, lambda: bool(completed or failed))
+
+    assert completed == []
+    assert len(failed) == 1
+    assert modes == []
+    assert not controller._automatic_run_active
+    assert controller._automatic_run_paused
+
+
+def test_manual_queue_load_persists_reservation_in_database(
+    tmp_path: Path,
+) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+    controller.load_queue_track(entry.queue_id, "A")
+
+    fresh = PartyPlayerRepository(Database(tmp_path / "test.db"))
+    stored = next(
+        item
+        for item in fresh.list_queue(controller._queue_service.session_id)
+        if item.queue_id == entry.queue_id
+    )
+    assert stored.status == QueueStatus.READY
+    assert stored.loaded_deck == "A"
+    assert stored.deck_origin is DeckOrigin.MANUAL
+    assert controller.deck_a.model.state != DeckState.PLAYING
+
+
+def restart_controller(
+    tmp_path: Path,
+    *,
+    background_preload: bool = False,
+    previous_mode: PlayerMode = PlayerMode.SEMI_AUTOMATIC,
+) -> tuple[MainController, FakeView, PartySessionService]:
+    """Build a new controller on the database of a crashed one, as after a restart."""
+    database = Database(tmp_path / "test.db")
+    party_repository = PartyPlayerRepository(database)
+    session_service = PartySessionService(party_repository)
+    session = session_service.restore_or_start()
+    settings = SettingsService(PartyPlayerRepository(database))
+    settings.set_player_mode(previous_mode)
+    tracks = TrackRepository(database)
+    loudness_repository = LoudnessRepository(database)
+    view = FakeView()
+    backend_a = GainObservingAudioBackend()
+    backend_b = GainObservingAudioBackend()
+    deck_a = DeckController("A", backend_a)
+    deck_b = DeckController("B", backend_b)
+    backend_a.normalization_factor = lambda: deck_a.normalization_factor
+    backend_b.normalization_factor = lambda: deck_b.normalization_factor
+    queue_service = QueueService(party_repository, tracks, session.session_id)
+    controller = MainController(
+        view,
+        LibraryService(tracks, loudness_repository),
+        queue_service,
+        deck_a,
+        deck_b,
+        CrossfaderService(deck_a, deck_b),
+        session=session,
+        session_service=session_service,
+        settings_service=settings,
+        background_preload=background_preload,
+        heartbeat_watchdog_enabled=False,
+        cue_points=CuePointService(CuePointRepository(database), 7.0),
+        loudness=LoudnessService(loudness_repository),
+        equalizer_resolver=EqualizerResolver(
+            EqualizerPresetRepository(database),
+            EqualizerAssignmentRepository(database),
+        ),
+    )
+    return controller, view, session_service
+
+
+def stored_queue_entry(tmp_path: Path, session_id: int, queue_id: int) -> QueueEntry:
+    fresh = PartyPlayerRepository(Database(tmp_path / "test.db"))
+    return next(item for item in fresh.list_queue(session_id) if item.queue_id == queue_id)
+
+
+def test_background_preload_persists_automatic_origin(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path, background_preload=True)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+    session_id = controller._queue_service.session_id
+    controller.set_automatic_deck_loading(False)
+    controller._refresh_queue()
+    controller.set_automatic_deck_loading(True)
+
+    drain_background_until(
+        controller,
+        lambda: stored_queue_entry(tmp_path, session_id, entry.queue_id).status
+        is QueueStatus.READY,
+        description="Persistierter Auto-Preload",
+    )
+
+    stored = stored_queue_entry(tmp_path, session_id, entry.queue_id)
+    assert stored.loaded_deck in {"A", "B"}
+    assert stored.deck_origin is DeckOrigin.AUTO
+    assert not controller.is_audio_active()
+
+
+def test_failed_manual_queue_load_leaves_no_reservation(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+
+    def failing_load(_track: object) -> None:
+        raise RuntimeError("Mediendatei nicht ladbar")
+
+    controller.deck_a.load = failing_load  # type: ignore[method-assign]
+    controller.load_queue_track(entry.queue_id, "A")
+
+    stored = stored_queue_entry(tmp_path, controller._queue_service.session_id, entry.queue_id)
+    assert stored.status is QueueStatus.WAITING
+    assert stored.loaded_deck is None
+    assert stored.deck_origin is None
+    assert controller.deck_a.model.loaded_track is None
+
+
+@pytest.mark.parametrize("previous_mode", list(PlayerMode))
+@pytest.mark.parametrize("deck_id", ["A", "B"])
+def test_restarted_controller_keeps_manual_reservation_on_its_deck_without_playback(
+    tmp_path: Path, deck_id: str, previous_mode: PlayerMode
+) -> None:
+    crashed, _view = build_controller(tmp_path, track_count=2)
+    crashed.initialize()
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, deck_id)
+    assert crashed._queue_service.entry(entry.queue_id).deck_origin is DeckOrigin.MANUAL  # type: ignore[union-attr]
+
+    crashed._queue_service.add(2)
+    restarted, _restarted_view, session_service = restart_controller(
+        tmp_path, background_preload=True, previous_mode=previous_mode
+    )
+    restarted.initialize()
+    restarted._run_status_tick()
+    restarted._preload_executor.drain(1.0)
+    restarted._drain_background_callbacks()
+
+    other_id = "B" if deck_id == "A" else "A"
+    deck = restarted._deck(deck_id)
+    assert session_service.last_recovery_summary is not None
+    assert session_service.last_recovery_summary.preserved_deck_reservations == 1
+    assert deck.model.loaded_track is not None
+    assert deck.model.loaded_track.id == 1
+    assert restarted._deck(other_id).model.loaded_track is None
+    stored = restarted._queue_service.entry(entry.queue_id)
+    assert stored is not None
+    assert (stored.status, stored.loaded_deck, stored.deck_origin) == (
+        QueueStatus.READY,
+        deck_id,
+        DeckOrigin.MANUAL,
+    )
+    assert restarted._deck_queue_ids[deck_id] == entry.queue_id
+    assert deck.model.state != DeckState.PLAYING
+    assert not restarted.is_audio_active()
+    assert restarted.deck_a.backend.gain_at_play == []  # type: ignore[attr-defined]
+    assert restarted.deck_b.backend.gain_at_play == []  # type: ignore[attr-defined]
+    assert restarted.player_mode is PlayerMode.MANUAL
+    assert not restarted.automatic_deck_loading
+    assert not restarted._automatic_run_active
+    assert (
+        SettingsService(PartyPlayerRepository(Database(tmp_path / "test.db"))).player_mode()
+        is previous_mode
+    )
+
+
+def test_restarted_controller_applies_same_loudness_as_a_normal_manual_load(
+    tmp_path: Path,
+) -> None:
+    crashed, _view = build_controller(tmp_path, replaygain_db=-6.0)
+    crashed.initialize()
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, "A")
+    expected_factor = crashed.deck_a.normalization_factor
+    assert expected_factor == pytest.approx(10 ** (-6 / 20))
+
+    restarted, _restarted_view, _service = restart_controller(tmp_path)
+    restarted.initialize()
+
+    assert restarted.deck_a.model.loaded_track is not None
+    assert restarted.deck_a.normalization_factor == pytest.approx(expected_factor)
+    assert restarted.deck_a.model.loudness_effective_gain_db == -6.0
+
+
+def test_restarted_controller_applies_same_equalizer_as_a_normal_manual_load(
+    tmp_path: Path,
+) -> None:
+    crashed, _view = build_controller(tmp_path)
+    crashed.initialize()
+    crashed.save_track_equalizer_by_id(1, "dance")
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, "A")
+    expected_equalizer = crashed.deck_a.backend.equalizer
+    assert expected_equalizer is not None
+    assert expected_equalizer.preset_id == "dance"
+
+    restarted, _restarted_view, _service = restart_controller(tmp_path)
+    restarted.initialize()
+
+    assert restarted.deck_a.model.loaded_track is not None
+    assert restarted.deck_a.backend.equalizer == expected_equalizer
+    assert restarted.deck_a.model.equalizer_preset_name == "Dance"
+    assert restarted.deck_a.model.equalizer_source == "TITLE"

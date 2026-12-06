@@ -53,8 +53,10 @@ zeigte die Oberfläche nur den allgemeinen Sessionstatus „WIEDERHERGESTELLT“
 - Die GUI meldet Anzahl übernommener offener Einträge, zurückgesetzter Vorbereitungen
   und unterbrochener Titel. Bei unterbrochenen Titeln nennt sie die notwendige manuelle
   Entscheidung ausdrücklich.
-- Start und Recovery starten weder Wiedergabe noch Automatik. Auswahlregeln und
-  Automatikplan-Recovery bleiben unverändert.
+- Recovery startet im manuellen Modus, unabhängig vom gespeicherten Player-Modus.
+  Wiedergabe, automatisches Vorladen und Automatiklauf bleiben bis zur bewussten
+  Bedienaktion aus. Die gespeicherte Moduspräferenz wird dabei nicht überschrieben.
+  Auswahlregeln und Automatikplan-Recovery bleiben unverändert.
 - Bereits terminale Einträge (`played`, `skipped`, `failed`, `removed`) werden nicht
   wieder aktiviert. Wiederholte Recovery erzeugt keinen zweiten Abbruchdatensatz.
 - Für diesen Schritt ist eine vorwärtskompatible Datenmigration nötig. Die Migration auf Schemaversion 46

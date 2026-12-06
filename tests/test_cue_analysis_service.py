@@ -24,6 +24,10 @@ from party_player.models import Track
 
 class EdgePcmBackend:
     name = "edge-fake"
+    worker_started: Event | None = None
+
+    def __init__(self, started: Event | None = None) -> None:
+        self.worker_started = started
 
     def is_available(self) -> bool:
         return True
@@ -33,6 +37,8 @@ class EdgePcmBackend:
 
     def probe(self, file_path: Path) -> AudioFileInfo:
         del file_path
+        if self.worker_started is not None:
+            self.worker_started.set()
         return AudioFileInfo(120.0, 10, 1, "pcm")
 
     def decode_segments(
@@ -54,7 +60,8 @@ class EdgePcmBackend:
 
 
 class FailingOnceBackend(EdgePcmBackend):
-    def __init__(self) -> None:
+    def __init__(self, started: Event | None = None) -> None:
+        super().__init__(started)
         self.calls = 0
 
     def decode_segments(
@@ -85,7 +92,9 @@ class BlockingBackend(EdgePcmBackend):
         yield from super().decode_segments(file_path, segments, cancellation)
 
 
-def build_service(tmp_path: Path) -> tuple[CueAnalysisService, CuePointService, Track]:
+def build_service(
+    tmp_path: Path, *, worker_started: Event | None = None
+) -> tuple[CueAnalysisService, CuePointService, Track]:
     database = Database(tmp_path / "analysis.db")
     migrate(database)
     audio = tmp_path / "song.wav"
@@ -99,7 +108,7 @@ def build_service(tmp_path: Path) -> tuple[CueAnalysisService, CuePointService, 
         )
     cue_points = CuePointService(CuePointRepository(database))
     service = CueAnalysisService(
-        EdgePcmBackend(),
+        EdgePcmBackend(worker_started),
         cue_points,
         signal_settings=SignalDetectionSettings(
             minimum_signal_seconds=0.2,
@@ -111,11 +120,15 @@ def build_service(tmp_path: Path) -> tuple[CueAnalysisService, CuePointService, 
 
 
 def test_service_runs_complete_pipeline_and_persists_result(tmp_path: Path) -> None:
-    service, cue_points, track = build_service(tmp_path)
+    worker_started = Event()
+    service, cue_points, track = build_service(tmp_path, worker_started=worker_started)
 
-    job = service.analyze(track)
-    result = job.future.result(timeout=2)
-    service.close()
+    try:
+        job = service.analyze(track)
+        assert worker_started.wait(timeout=10), "Cue worker did not start"
+        result = job.future.result(timeout=2)
+    finally:
+        service.close()
 
     assert result.cue_in == 2.0
     assert result.cue_out == 118.0
@@ -148,7 +161,8 @@ def test_service_preserves_manual_values_while_updating_automatic_result(
 def test_failed_file_is_logged_and_next_analysis_still_succeeds(tmp_path: Path, caplog) -> None:
     unused_service, cue_points, track = build_service(tmp_path)
     unused_service.close()
-    backend = FailingOnceBackend()
+    worker_started = Event()
+    backend = FailingOnceBackend(worker_started)
     service = CueAnalysisService(
         backend,
         cue_points,
@@ -159,14 +173,18 @@ def test_failed_file_is_logged_and_next_analysis_still_succeeds(tmp_path: Path, 
         level_window_seconds=0.1,
     )
 
-    with caplog.at_level(logging.ERROR):
-        first = service.analyze(track)
-        try:
-            first.future.result(timeout=2)
-        except RuntimeError as exc:
-            assert "defekte Audiodatei" in str(exc)
-        second = service.analyze(track).future.result(timeout=2)
-    service.close()
+    try:
+        with caplog.at_level(logging.ERROR):
+            first = service.analyze(track)
+            assert worker_started.wait(timeout=10), "First cue job did not start"
+            with pytest.raises(RuntimeError, match="defekte Audiodatei"):
+                first.future.result(timeout=2)
+            worker_started.clear()
+            second_job = service.analyze(track)
+            assert worker_started.wait(timeout=10), "Following cue job did not start"
+            second = second_job.future.result(timeout=2)
+    finally:
+        service.close()
 
     assert second.cue_in == 2.0
     assert str(track.id) in caplog.text

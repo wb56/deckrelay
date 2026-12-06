@@ -18,28 +18,66 @@ Bitte nutze dafur die Issue-Templates im Reiter "Issues".
 
 ## Pull Requests
 
-- Vor größeren Änderungen bitte zuerst ein Issue eröffnen und den Lösungsansatz
+- Größere Änderungen vorab über ein Issue oder einen konkreten Entwicklungsauftrag
   abstimmen.
-- Einen thematisch fokussierten Branch verwenden und keine unabhängigen Änderungen
-  in demselben Pull Request bündeln.
+- Einen thematisch fokussierten Branch verwenden und zusammengehörende Änderungen
+  sinnvoll in einem Pull Request bündeln. Kein eigener PR für jede Kleinigkeit.
 - Architektur `UI → Controller → Service → Repository → SQLite` einhalten.
 - Datenbankänderungen ausschließlich über vorwärtskompatible Migrationen umsetzen.
 - Musik- und andere Mediendateien niemals verändern, verschieben oder mitliefern.
 - Blockierende Datei-, Datenbank- und Audioarbeit gehört nicht in den GUI-Thread.
 - Neue Audiofunktionen müssen mit einem Fake-Backend testbar sein.
 - Code und Bezeichner sind englisch, sichtbare UI-Texte deutsch.
-- Vor dem Pull Request die zum Risiko passende Testtiefe ausführen: gezielte T1-Tests,
-  relevante T2-Bereichsprüfungen und statische Prüfungen; T3 und T4 liefern anschließend
-  die PR- beziehungsweise Main-Evidenz. Ein vollständiger lokaler Pytest-Lauf ist nur
-  erforderlich, wenn Änderungsrisiko oder Workflow ihn sachlich verlangen.
+- Codex implementiert und prüft seine Änderungen. Copilot wird nur bei Bedarf für
+  schreibgeschützte Analyse oder Review im Ask-Modus genutzt, insbesondere bei komplexen
+  oder risikoreichen Änderungen.
+- Prüfungen nach Umfang und Risiko für die zusammengehörenden Änderungen auswählen;
+  nicht nach jedem Zwischenschritt testen. Vorhandene Tests nutzen und neue Tests nur
+  ergänzen, wenn sie konkreten Nutzen bringen, etwa bei fehleranfälliger Logik oder Bugs.
+- Reine Prosa benötigt grundsätzlich weder Programmtests noch ein gesondertes Code-Review.
+  Ausführbare Konfiguration, Skripte und Infrastruktur entsprechend ihrer Wirkung prüfen.
+- Bei Python-Änderungen die betroffenen T1-/T2-Tests und statischen Prüfungen ausführen:
+  `.\.venv\Scripts\python.exe -m ruff check src tests`,
+  `.\.venv\Scripts\python.exe -m black --check src tests` und
+  `.\.venv\Scripts\python.exe -m mypy src\party_player`.
+- CI prüft die betroffenen Bereiche automatisch (T3). Erfolgreiche lokale Prüfungen und CI-Läufe
+  ohne sachlichen Anlass nicht wiederholen. Keine lokale Vollsuite nur zur CI-Dopplung.
+  Nach einem Merge liefert T4 einen schlanken Statusnachweis auf `main` und nutzt die
+  PR-Evidenz weiter; dabei laufen keine Programmtests erneut.
 
-Die statischen T2-Prüfungen bleiben:
+## Auswahl der CI-Prüfungen
 
-```powershell
-.\.venv\Scripts\python.exe -m ruff check src tests
-.\.venv\Scripts\python.exe -m black --check src tests
-.\.venv\Scripts\python.exe -m mypy src\party_player
-```
+Der Workflow `Windows quality gates` startet bei jedem PR und schließt immer mit dem
+verlangten Sammelcheck `quality` ab. Schutzregeln bleiben unverändert.
+Auch `Invoke-DevPr.ps1 gates` verlangt einen erfolgreichen `quality`-Check und akzeptiert
+nur dann absichtlich übersprungene Jobs `static`, `tests` und `real-formats`.
+
+| Änderung | Automatische Prüfung im PR |
+| --- | --- |
+| Markdown, Dokumentationstext und Dokumentationsbilder | Keine Programmtests oder Python-Prüfungen |
+| GUI | GUI-Gruppe und vorhandener Test zum geänderten Modul; Python-Prüfungen |
+| Audio/Cue | Audio-/Cue-Gruppe und vorhandener Modultest; Python-Prüfungen |
+| Datenbank/Migration/Repository/Backup | Datenbank-Gruppe und vorhandener Modultest; Python-Prüfungen |
+| Andere Module mit passendem Test | Modultest und Auswahlregression; Python-Prüfungen |
+| Einzelne Testdatei | Diese Testdatei; Python-Prüfungen |
+| CI/Testwerkzeuge | Gezielte Auswahl-/Runner-Tests, gegebenenfalls PR-Werkzeugtests |
+| Gemeinsame Fixtures, Abhängigkeiten oder nicht zuordenbare Änderungen | Breite Suite ohne echte Formate als sichere Rückfallebene |
+| FFmpeg-Decoder/Prozessanbindung oder echte Formattests | Zusätzlich echte Formattests mit FFmpeg/FFprobe |
+
+Die wenigen Gruppen stehen in `scripts/test-groups.psd1`; die einfache Auswahl in
+`scripts/Select-CiTests.ps1`. Mehrere Bereiche werden vereinigt und doppelte Testpfade
+entfernt. Audio-/Cue- und GUI-Tests installieren für sich kein FFmpeg. Nur der Job
+`real-formats` installiert FFmpeg, wenn Decoder-/Formatverarbeitung betroffen ist.
+Ein geänderter Test ohne sein produktives Modul zieht keine weitere Bereichsgruppe nach.
+Bei neuen Modulen und bereichsübergreifenden Verträgen im PR prüfen, ob die automatische
+Auswahl ausreicht. Die Rückfallebene ist für unklare Auswirkungen bewusst breit.
+
+Auf `main` läuft nur die Auswahl mit dem abschließenden `quality`-Status, ohne erneute
+Programmtests oder Toolinstallation. Die erfolgreiche PR-Evidenz wird wiederverwendet;
+dieser Main-Status ist keine erneute funktionale Abnahme. Für einen notwendigen Volltest
+oder vor einem Release den Workflow über **Run workflow** auf dem gewünschten Branch
+starten: Dann laufen statische Prüfungen, alle Tests und echte Formate mit FFmpeg.
+Keine Vollsuite allein zur Bestätigung bereits erfolgreicher gleichwertiger Prüfungen.
 
 Für lokale Testläufe ist `scripts\Invoke-DevTests.ps1` der bevorzugte Einstieg:
 
@@ -56,7 +94,7 @@ Für lokale Testläufe ist `scripts\Invoke-DevTests.ps1` der bevorzugte Einstieg
 
 Das Skript verwendet ausschließlich die Projekt-Venv, zeigt eine kurze Zusammenfassung und
 speichert die vollständige Ausgabe unter `logs/dev-tests/`. Die Profile ersetzen weder die
-übrigen T2-Prüfungen noch die verbindlichen CI-Gates.
+für die Änderung relevanten statischen Prüfungen noch die verbindlichen CI-Gates.
 
 Direkte Pytest-Aufrufe sind nur für Fälle vorgesehen, die der Runner nicht passend
 abbildet, und verwenden immer `--tb=short -x --no-header --no-summary` sowie die kleinste
@@ -89,53 +127,28 @@ und ändert keine globale Git-Konfiguration.
 # Gates immer an den vollständigen, erwarteten Head-SHA binden
 .\scripts\Invoke-DevPr.ps1 -Action gates -Repository wb56/deckrelay -PrNumber 54 -ExpectedHeadSha <40-stelliger-sha>
 
-# Vollständige OWNER-APPROVED-Mergevorprüfung ohne Merge
-.\scripts\Invoke-DevPr.ps1 -Action preflight -Repository wb56/deckrelay -PrNumber 54 -ExpectedHeadSha <40-stelliger-sha> -Mode OWNER-APPROVED
+# Technische Mergevorprüfung ohne Merge-Freigabe oder GitHub-Schreibzugriff
+.\scripts\Invoke-DevPr.ps1 -Action preflight -Repository wb56/deckrelay -PrNumber 54 -ExpectedHeadSha <40-stelliger-sha>
 ```
 
-Ein erfolgreicher `preflight` meldet `READY_FOR_EXPLICIT_MERGE_AUTHORIZATION`. Diese
-Meldung ist ausschließlich das Ergebnis der vollständigen, SHA-gebundenen Vorprüfung und
-keine Merge-Autorisierung. Die Aktion führt weder Merge, Push, Commit, GitHub-Schreibzugriff
-noch CI-Rerun aus; auch `-ConfirmMerge` ändert dieses Verhalten nicht. Das minimale,
-ignorierte Sicherheitslog unter `logs/dev-pr/` bleibt zulässig. Fehlende, laufende,
-unklare oder widersprüchliche Voraussetzungen führen fail-closed zu `BLOCKED`; eindeutig
-fehlgeschlagene Quality Gates führen weiterhin zu `FAIL`.
+`preflight` prüft technische Mergefähigkeit und meldet bei Erfolg `PREFLIGHT: READY`.
+Es führt keinen Merge oder GitHub-Schreibzugriff aus und ist keine Merge-Freigabe.
 
-Die Zustandsfolge ist `lokal -> validiert -> committed -> published -> gates passed ->
-reviewed -> owner-approved -> mergeable -> merged -> main gate -> cleanup`. Technische
-Review, Eigentümerfreigabe, Merge und Cleanup sind getrennte Schritte. Wiederholte
-Leseaktionen sind sicher; `commit` meldet ohne Änderungen `NOOP`, `publish` erkennt einen
-vorhandenen offenen PR und `cleanup` meldet bei einem bereits fehlenden Branch `NOOP`.
+Der Eigentümer entscheidet über den Merge. Eine Freigabe kann bereits im konkreten
+Entwicklungsauftrag enthalten sein; ohne Freigabe bleibt es beim PR. Zusätzliche
+Attestierungen, Labels oder standardisierte Freigabekommentare sind nicht erforderlich.
+Prüfergebnisse und tatsächliche Merge-Autorisierung werden getrennt bewertet; Reviews
+und Freigaben dürfen niemals erfunden oder vorgetäuscht werden.
 
-`REVIEW-REQUIRED` ist der Standard und erlaubt dem Skript keinen Merge. Für
-`OWNER-APPROVED` gelten zusätzlich getrennte technische und eigentümerseitige
-Attestierungen für denselben vollständigen Head-SHA:
+Ein autorisierter Merge verwendet `-Action merge -ConfirmMerge` mit PR-Nummer und
+vollständigem `-ExpectedHeadSha`. Unmittelbar davor prüft das Skript Push-Berechtigung,
+offenen PR, Head-SHA, Gates, wirksame Schutzregeln und eindeutige Mergefähigkeit. Der
+Merge ist mit `--match-head-commit` an diesen SHA gebunden. GitHubs tatsächlich verlangte
+Reviews und Checks bleiben verbindlich; das Skript nutzt keinen Admin-Bypass.
 
-GitHub begrenzt Labelnamen auf 100 Zeichen. Die Nachweise verwenden deshalb die kurzen,
-stabilen Labels und speichern den SHA getrennt in den PR-Attestierungen:
-
-- für eine abgeschlossene unabhängige technische Prüfung das aktive Label
-  `technical-reviewed` und einen PR-Kommentar exakt im Format
-  `DECKRELAY-ATTESTATION-V1 type=technical-review pr=<nr> head=<40-stelliger-head-sha> decision=approved`;
-- für die ausdrückliche Eigentümerfreigabe das aktive Label `owner-approved` und einen
-  getrennten PR-Kommentar mit `type=owner-approval` im selben Format;
-- für jeden Nachweis den Repository-Eigentümer als serverseitig ausgewiesenen Urheber,
-  unveränderte GitHub-Zeitstempel nach dem attestierten Commit und ein nachfolgendes
-  Label-Ereignis desselben Eigentümers;
-- erfolgreiche Quality Gates, erfüllte Branch-Protection und eindeutige Mergefähigkeit.
-
-Die technische Attestierung bestätigt nur, dass ein unabhängiger technischer Bericht für
-den genannten SHA geprüft wurde; sie ist ausdrücklich keine GitHub-Approval. Die
-Owner-Attestierung ist davon getrennt die Merge-Freigabe. Das Skript liest diese
-Nachweise ausschließlich und besitzt keinen Pfad, um Kommentare oder Labels anzulegen;
-Codex darf sie weder erzeugen noch als menschliche Nachweise ausgeben. Fehlende,
-veraltete, bearbeitete oder widerrufene Nachweise sowie Labels für einen älteren Commit
-führen zu `BLOCKED`. Jede Änderung des PR-Heads erfordert eine erneute Prüfung beider
-Nachweise für denselben PR und den neuen vollständigen SHA. Der Merge erfordert
-dennoch einen eigenen Aufruf mit `-Mode OWNER-APPROVED -ConfirmMerge` und verwendet
-GitHubs SHA-Bindung `--match-head-commit`. Verlangt Branch-Protection oder ein wirksames
-Ruleset formelle GitHub-Approvals, muss GitHubs `reviewDecision` diese als erfüllt melden;
-das Einzelentwicklerverfahren ersetzt oder umgeht sie niemals.
+Wiederholte Leseaktionen sind sicher; `commit` meldet ohne Änderungen `NOOP`, `publish`
+erkennt einen vorhandenen offenen PR und `cleanup` meldet bei fehlendem Branch `NOOP`.
+Die früheren Parameter `-Mode OWNER-APPROVED` beziehungsweise `REVIEW-REQUIRED` entfallen.
 
 Klassische Branch-Protection wird mit einem separaten HTTP-Status-Probe geprüft. Nur ein
 eindeutiger HTTP-404 bei fehlgeschlagenem API-Aufruf bedeutet „nicht vorhanden“; 401, 403,
@@ -150,7 +163,7 @@ und Exit-Codes. Befehlsargumente, API-Antworten sowie Standardausgabe und Fehler
 externer Werkzeuge werden nicht protokolliert, da sie sensible Daten enthalten können.
 
 `BLOCKED` beendet die Aktion bei schmutzigem Arbeitsbaum, falschem Branch, fehlenden oder
-unbekannten Berechtigungen, abweichendem SHA, fehlender Review/Freigabe, laufenden Gates,
+unbekannten Berechtigungen, abweichendem SHA, fehlender Merge-Bestätigung, laufenden Gates,
 unklarem Protection-Zustand, Mergekonflikt oder nicht sicher zuordenbarer Bereinigung.
 Fehlgeschlagene Gates ergeben `FAIL`. Es gibt weder Force-Push noch `git add .`, direkte
 Main-Commits, Schutzregeländerungen oder eine automatische Freigabe. `cleanup` löscht nur
