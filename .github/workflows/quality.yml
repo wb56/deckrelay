@@ -105,7 +105,7 @@ jobs:
         run: |
           $paths = @($env:TEST_PATHS | ConvertFrom-Json)
           if ($paths.Count -eq 0) { throw 'Test selection is empty.' }
-          python -m pytest -q --tb=short -x --no-header --no-summary -m 'not real_formats' @paths
+          python -m pytest -q --tb=short -x --no-header -m 'not real_formats' @paths
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   real-formats:
@@ -141,7 +141,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ffprobe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q --tb=short -x --no-header --no-summary -m real_formats
+          python -m pytest -q --tb=short -x --no-header -m real_formats
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   quality:
