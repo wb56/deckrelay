@@ -37,17 +37,37 @@ from party_player.controllers.main_controller import (
     _TransitionAutoloadCoordinator,
 )
 from party_player.database.connection import Database
+from party_player.deck_controller import DeckController
+from party_player.crossfader_service import CrossfaderService
+from party_player.cue_points import CuePointRepository, CuePointService
+from party_player.equalizer_resolver import EqualizerResolver
+from party_player.loudness import LoudnessRepository, LoudnessService
+from party_player.queue_service import QueueService
+from party_player.repositories.equalizer_repository import (
+    EqualizerAssignmentRepository,
+    EqualizerPresetRepository,
+)
+from party_player.repositories.track_repository import TrackRepository
+from party_player.services.library_service import LibraryService
 from party_player.deck_health_monitor import DeckHealthMonitor
 from party_player.emergency_state import DeckHealth, EmergencyStateService, EmergencySystemState
 from party_player.emergency_persistence import EmergencyIncident
 from party_player.emergency_actions import EmergencyActionProfile
 from party_player.emergency_playback import EmergencyPlaybackResult
 from party_player.source_availability_monitor import SourceAvailabilityMonitor
-from party_player.enums import DeckState, PlayerMode, QueueSource, QueueStatus, SessionStatus
-from party_player.models import QueueEntry, Track
+from party_player.enums import (
+    DeckOrigin,
+    DeckState,
+    PlayerMode,
+    QueueSource,
+    QueueStatus,
+    SessionStatus,
+)
+from party_player.models import QueueEntry, SessionRecoverySummary, Track
 from party_player.one_deck_mode import AudioOperatingMode
 from party_player.queue_view_events import QueueViewEvent, QueueViewEventType
 from party_player.repository import PartyPlayerRepository
+from party_player.session_service import PartySessionService
 from party_player.settings_service import SettingsService
 from party_player.transition_controller import TransitionState
 from party_player.track_selection import SelectionDecision
@@ -194,6 +214,29 @@ def test_initialize_marks_only_queue_entries_present_in_recovered_session(
     controller.add_catalog_track_to_queue(2)
     added_later = controller._queue_service.entries()[-1]
     assert added_later.queue_id not in view.restored_queue_ids
+
+
+def test_initialize_explains_recovered_queue_and_manual_interruption_decision(
+    tmp_path: Path,
+) -> None:
+    controller, view = build_controller(tmp_path, track_count=2)
+    session_service = PartySessionService(controller._queue_service._repository)
+    session_service.last_recovery_summary = SessionRecoverySummary(
+        restored_session_id=1,
+        pending_entries=2,
+        reset_preparations=1,
+        interrupted_playbacks=1,
+    )
+    controller._session_service = session_service
+
+    controller.initialize()
+
+    warning = view.queue_warnings[-1]
+    assert "2 offene Queue-Titel übernommen" in warning
+    assert "1 vorbereitete Titel sicher zurückgesetzt" in warning
+    assert "nicht erneut eingeplant" in warning
+    assert "manuelle Entscheidung" in warning
+    assert "Wiedergabe und Automatik bleiben aus" in warning
 
 
 def test_unresolved_emergency_incident_is_shown_during_initialization(
@@ -5407,3 +5450,200 @@ def test_recalculated_plan_with_unusable_buffer_remains_fail_closed(
     assert modes == []
     assert not controller._automatic_run_active
     assert controller._automatic_run_paused
+
+
+def test_manual_queue_load_persists_reservation_in_database(
+    tmp_path: Path,
+) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+    controller.load_queue_track(entry.queue_id, "A")
+
+    fresh = PartyPlayerRepository(Database(tmp_path / "test.db"))
+    stored = next(
+        item
+        for item in fresh.list_queue(controller._queue_service.session_id)
+        if item.queue_id == entry.queue_id
+    )
+    assert stored.status == QueueStatus.READY
+    assert stored.loaded_deck == "A"
+    assert stored.deck_origin is DeckOrigin.MANUAL
+    assert controller.deck_a.model.state != DeckState.PLAYING
+
+
+def restart_controller(
+    tmp_path: Path,
+    *,
+    background_preload: bool = False,
+    previous_mode: PlayerMode = PlayerMode.SEMI_AUTOMATIC,
+) -> tuple[MainController, FakeView, PartySessionService]:
+    """Build a new controller on the database of a crashed one, as after a restart."""
+    database = Database(tmp_path / "test.db")
+    party_repository = PartyPlayerRepository(database)
+    session_service = PartySessionService(party_repository)
+    session = session_service.restore_or_start()
+    settings = SettingsService(PartyPlayerRepository(database))
+    settings.set_player_mode(previous_mode)
+    tracks = TrackRepository(database)
+    loudness_repository = LoudnessRepository(database)
+    view = FakeView()
+    backend_a = GainObservingAudioBackend()
+    backend_b = GainObservingAudioBackend()
+    deck_a = DeckController("A", backend_a)
+    deck_b = DeckController("B", backend_b)
+    backend_a.normalization_factor = lambda: deck_a.normalization_factor
+    backend_b.normalization_factor = lambda: deck_b.normalization_factor
+    queue_service = QueueService(party_repository, tracks, session.session_id)
+    controller = MainController(
+        view,
+        LibraryService(tracks, loudness_repository),
+        queue_service,
+        deck_a,
+        deck_b,
+        CrossfaderService(deck_a, deck_b),
+        session=session,
+        session_service=session_service,
+        settings_service=settings,
+        background_preload=background_preload,
+        heartbeat_watchdog_enabled=False,
+        cue_points=CuePointService(CuePointRepository(database), 7.0),
+        loudness=LoudnessService(loudness_repository),
+        equalizer_resolver=EqualizerResolver(
+            EqualizerPresetRepository(database),
+            EqualizerAssignmentRepository(database),
+        ),
+    )
+    return controller, view, session_service
+
+
+def stored_queue_entry(tmp_path: Path, session_id: int, queue_id: int) -> QueueEntry:
+    fresh = PartyPlayerRepository(Database(tmp_path / "test.db"))
+    return next(item for item in fresh.list_queue(session_id) if item.queue_id == queue_id)
+
+
+def test_background_preload_persists_automatic_origin(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path, background_preload=True)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+    session_id = controller._queue_service.session_id
+    controller.set_automatic_deck_loading(False)
+    controller._refresh_queue()
+    controller.set_automatic_deck_loading(True)
+
+    drain_background_until(
+        controller,
+        lambda: stored_queue_entry(tmp_path, session_id, entry.queue_id).status
+        is QueueStatus.READY,
+        description="Persistierter Auto-Preload",
+    )
+
+    stored = stored_queue_entry(tmp_path, session_id, entry.queue_id)
+    assert stored.loaded_deck in {"A", "B"}
+    assert stored.deck_origin is DeckOrigin.AUTO
+    assert not controller.is_audio_active()
+
+
+def test_failed_manual_queue_load_leaves_no_reservation(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    entry = controller._queue_service.add(1)
+
+    def failing_load(_track: object) -> None:
+        raise RuntimeError("Mediendatei nicht ladbar")
+
+    controller.deck_a.load = failing_load  # type: ignore[method-assign]
+    controller.load_queue_track(entry.queue_id, "A")
+
+    stored = stored_queue_entry(tmp_path, controller._queue_service.session_id, entry.queue_id)
+    assert stored.status is QueueStatus.WAITING
+    assert stored.loaded_deck is None
+    assert stored.deck_origin is None
+    assert controller.deck_a.model.loaded_track is None
+
+
+@pytest.mark.parametrize("previous_mode", list(PlayerMode))
+@pytest.mark.parametrize("deck_id", ["A", "B"])
+def test_restarted_controller_keeps_manual_reservation_on_its_deck_without_playback(
+    tmp_path: Path, deck_id: str, previous_mode: PlayerMode
+) -> None:
+    crashed, _view = build_controller(tmp_path, track_count=2)
+    crashed.initialize()
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, deck_id)
+    assert crashed._queue_service.entry(entry.queue_id).deck_origin is DeckOrigin.MANUAL  # type: ignore[union-attr]
+
+    crashed._queue_service.add(2)
+    restarted, _restarted_view, session_service = restart_controller(
+        tmp_path, background_preload=True, previous_mode=previous_mode
+    )
+    restarted.initialize()
+    restarted._run_status_tick()
+    restarted._preload_executor.drain(1.0)
+    restarted._drain_background_callbacks()
+
+    other_id = "B" if deck_id == "A" else "A"
+    deck = restarted._deck(deck_id)
+    assert session_service.last_recovery_summary is not None
+    assert session_service.last_recovery_summary.preserved_deck_reservations == 1
+    assert deck.model.loaded_track is not None
+    assert deck.model.loaded_track.id == 1
+    assert restarted._deck(other_id).model.loaded_track is None
+    stored = restarted._queue_service.entry(entry.queue_id)
+    assert stored is not None
+    assert (stored.status, stored.loaded_deck, stored.deck_origin) == (
+        QueueStatus.READY,
+        deck_id,
+        DeckOrigin.MANUAL,
+    )
+    assert restarted._deck_queue_ids[deck_id] == entry.queue_id
+    assert deck.model.state != DeckState.PLAYING
+    assert not restarted.is_audio_active()
+    assert restarted.deck_a.backend.gain_at_play == []  # type: ignore[attr-defined]
+    assert restarted.deck_b.backend.gain_at_play == []  # type: ignore[attr-defined]
+    assert restarted.player_mode is PlayerMode.MANUAL
+    assert not restarted.automatic_deck_loading
+    assert not restarted._automatic_run_active
+    assert (
+        SettingsService(PartyPlayerRepository(Database(tmp_path / "test.db"))).player_mode()
+        is previous_mode
+    )
+
+
+def test_restarted_controller_applies_same_loudness_as_a_normal_manual_load(
+    tmp_path: Path,
+) -> None:
+    crashed, _view = build_controller(tmp_path, replaygain_db=-6.0)
+    crashed.initialize()
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, "A")
+    expected_factor = crashed.deck_a.normalization_factor
+    assert expected_factor == pytest.approx(10 ** (-6 / 20))
+
+    restarted, _restarted_view, _service = restart_controller(tmp_path)
+    restarted.initialize()
+
+    assert restarted.deck_a.model.loaded_track is not None
+    assert restarted.deck_a.normalization_factor == pytest.approx(expected_factor)
+    assert restarted.deck_a.model.loudness_effective_gain_db == -6.0
+
+
+def test_restarted_controller_applies_same_equalizer_as_a_normal_manual_load(
+    tmp_path: Path,
+) -> None:
+    crashed, _view = build_controller(tmp_path)
+    crashed.initialize()
+    crashed.save_track_equalizer_by_id(1, "dance")
+    entry = crashed._queue_service.add(1)
+    crashed.load_queue_track(entry.queue_id, "A")
+    expected_equalizer = crashed.deck_a.backend.equalizer
+    assert expected_equalizer is not None
+    assert expected_equalizer.preset_id == "dance"
+
+    restarted, _restarted_view, _service = restart_controller(tmp_path)
+    restarted.initialize()
+
+    assert restarted.deck_a.model.loaded_track is not None
+    assert restarted.deck_a.backend.equalizer == expected_equalizer
+    assert restarted.deck_a.model.equalizer_preset_name == "Dance"
+    assert restarted.deck_a.model.equalizer_source == "TITLE"
