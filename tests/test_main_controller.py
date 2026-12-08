@@ -5203,6 +5203,31 @@ def test_manual_playback_does_not_reset_crossfader_position(tmp_path: Path) -> N
     assert controller.crossfader.position == pytest.approx(0.64)
 
 
+def test_buffer_refill_reports_paused_plan_without_changing_protection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, view = build_controller(tmp_path)
+    controller.initialize()
+    controller._dynamic_automatic_target_count = 5
+    controller._automatic_run_active = True
+    controller._automatic_run_paused = False
+    monkeypatch.setattr(
+        controller._queue_service,
+        "ensure_automatic_buffer",
+        lambda target: SimpleNamespace(
+            status=AutomaticSelectionPlanExecutionStatus.NO_ACTIVE_PLAN,
+            reason_code="PLAN_PAUSED",
+        ),
+    )
+
+    controller._request_automatic_buffer_refill()
+    _drain_controller_worker(controller, lambda: not controller._automatic_refill_in_progress)
+
+    assert "Nachfüllen pausiert" in view.automatic_status[1]
+    assert "Anpassen" in view.automatic_status[1]
+    assert controller._automatic_run_active
+
+
 def test_explicit_successful_plan_recalculation_restarts_automatic_runner_and_refill(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

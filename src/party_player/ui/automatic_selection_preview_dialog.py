@@ -19,6 +19,7 @@ from party_player.selection_preview import (
 )
 from party_player.selection_catalog_filter import SelectionCatalogFilter
 from party_player.ui import theme
+from party_player.ui.tooltip import Tooltip
 from party_player.automatic_selection_plan_ui import PreviewAdoptionCode, PreviewAdoptionResult
 from party_player.ui.responsive_dialog import (
     apply_responsive_dialog_geometry,
@@ -444,11 +445,19 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
             )
             self._filter_values[key] = entry
         self._include_missing = ctk.BooleanVar(value=selected_filter.include_missing)
-        ctk.CTkCheckBox(
+        missing_values = ctk.CTkCheckBox(
             filters,
             text="Fehlende Werte",
             variable=self._include_missing,
-        ).grid(row=2, column=5, padx=4, pady=(0, 6), sticky="w")
+        )
+        missing_values.grid(row=2, column=5, padx=4, pady=(0, 6), sticky="w")
+        self._missing_values_tooltip = Tooltip(
+            missing_values,
+            "Auch Titel ohne Angaben zu gesetzten Filtern berücksichtigen.\n"
+            "Vorhandene Angaben müssen die Filter erfüllen.\n"
+            "Gilt für Genre, Stimmung, Jahr, BPM, Energie und Bewertung.\n"
+            "Ohne gesetzte Filter hat diese Option keine Wirkung.",
+        )
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.grid(row=3, column=0, padx=20, pady=4, sticky="nsew")
@@ -525,12 +534,13 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
             text="Neue Queue erstellen",
             command=self._apply_selection,
             state="disabled",
+            height=48 if compact else 28,
         )
-        self._queue_adopt.grid(row=3, column=0, columnspan=3, sticky="ew")
+        self._queue_adopt.grid(row=3, column=0, columnspan=2, padx=(0, 8), sticky="ew")
         self._adopt = self._queue_adopt
-        ctk.CTkButton(actions, text="Schließen", command=self._close).grid(
-            row=4, column=2, pady=(8, 0), sticky="e"
-        )
+        ctk.CTkButton(
+            actions, text="Schließen", command=self._close, height=48 if compact else 28
+        ).grid(row=3, column=2, sticky="e")
         self.protocol("WM_DELETE_WINDOW", self._close)
         bind_dialog_escape(self, self._close)
         self.bind("<Return>", lambda _event: self._start())
@@ -696,6 +706,8 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
             text = f"{count} Titel an bestehende Queue anhängen"
         else:
             text = f"Fortlaufende Automatik mit {count} Titeln starten"
+        if count and getattr(self, "_compact", False):
+            text = text.replace(" mit ", "\nmit ").replace(" an bestehende", "\nan bestehende")
         button.configure(text=text, state="normal" if count else "disabled")
         confirmation = getattr(self, "_confirmation", None)
         if confirmation is not None and count:
@@ -847,6 +859,9 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._status.configure(text=message, text_color=theme.ERROR)
 
     def _close(self) -> None:
+        tooltip = getattr(self, "_missing_values_tooltip", None)
+        if tooltip is not None:
+            tooltip.close()
         self._request_state.close()
         release_dialog(self)
         self.destroy()

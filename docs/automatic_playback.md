@@ -37,6 +37,26 @@ auf das freie Deck und wechselt abwechselnd zwischen Deck A und Deck B.
 
 ## Pause, Fortsetzen und manuelle Eingriffe
 
+### Fortlaufende Auswahl und Mindestvorrat
+
+**Vorrat x/5** zählt automatische Queue-Einträge, die warten, vorbereitet werden oder
+bereitstehen. Der spielende Titel und erledigte Einträge zählen nicht dazu. Bei
+Queue-Änderungen und beim Fortsetzen wird im Hintergrund bis zum Mindestvorrat
+nachgefüllt, sofern der Automatikplan aktiv ist und sichere Kandidaten verfügbar sind.
+
+**Queue erstellen** und **Anhängen** übernehmen Vorschläge als bearbeitbare Queue,
+ohne sie mit einem fortlaufenden Plan zu verknüpfen. Spielt danach ein solcher
+Eintrag während eines aktiven Plans, pausiert dessen Nachfüllen durch den Schutz
+gegen planfremde Wiedergabe. Die vorhandene Queue kann weiterlaufen; eine separate
+Vorschau mit fünf Vorschlägen hebt diese Planpause nicht auf. Unter **Anpassen** muss
+der Plan bewusst neu geplant werden. Solange davor noch planfremde Einträge zur
+Wiedergabe anstehen, kann die Schutzregel erneut greifen.
+
+Die Statuszeile nennt eine Planpause ausdrücklich. Ihr Tooltip zeigt den vollständigen
+Status auch bei schmaler Queue. Im Katalogfilter erlaubt **Fehlende Werte** Titel ohne
+Angaben zu gesetzten Filtern; vorhandene Angaben müssen weiterhin passen. Ohne
+gesetzte Filter hat die Option keine Wirkung.
+
 - Die Pause eines spielenden Decks pausiert auch die Automatik.
 - Das Fortsetzen desselben Decks setzt die Automatik wieder fort; der vorbereitete
   Folgetitel bleibt erhalten.

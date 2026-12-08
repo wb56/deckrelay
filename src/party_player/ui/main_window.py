@@ -1158,6 +1158,8 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             wraplength=520,
         )
         self._automatic_status_label.grid(row=0, column=0, columnspan=4, padx=2, sticky="ew")
+        self._automatic_status_tooltip = Tooltip(self._automatic_status_label, "Automatik bereit")
+        self._static_tooltips.append(self._automatic_status_tooltip)
         self._queue_source_tooltip = Tooltip(
             self._queue_source_button,
             "Aktuelle Herkunft anzeigen und weitere Titel zur Queue hinzufügen",
@@ -5262,6 +5264,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         if detail:
             text = f"{text} · {detail}"
         self._automatic_status_label.configure(text=text, text_color=color)
+        status_tooltip = self.__dict__.get("_automatic_status_tooltip")
+        if status_tooltip is not None:
+            status_tooltip.set_text(text.replace(" · ", "\n"))
         running = state in {"running", "transition"}
         resumable = state == "paused"
         pause_button = self.__dict__.get("_automatic_pause_button")

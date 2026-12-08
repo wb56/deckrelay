@@ -6134,7 +6134,12 @@ class MainController:
                 if self._closed:
                     return
                 self._automatic_refill_in_progress = False
-                if result is not None and result.status in {
+                if result is not None and result.reason_code == "PLAN_PAUSED":
+                    self._automatic_status_reason = (
+                        "Nachfüllen pausiert: Automatikplan durch planfremde Wiedergabe "
+                        "oder eine Planpause angehalten; unter Anpassen neu planen"
+                    )
+                elif result is not None and result.status in {
                     AutomaticSelectionPlanExecutionStatus.NO_SAFE_CANDIDATE,
                     AutomaticSelectionPlanExecutionStatus.NO_REMAINING_STEP,
                 }:

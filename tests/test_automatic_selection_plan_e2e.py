@@ -220,6 +220,26 @@ def test_buffer_refill_from_two_to_five_adds_exactly_three(tmp_path: Path) -> No
     assert len(_automatic_buffer(system)) == 5
 
 
+def test_editable_automatic_queue_pauses_new_plan_refill_after_playback(tmp_path: Path) -> None:
+    system = _system(tmp_path, track_count=20)
+    existing = [system.queue.add(track_id, QueueSource.AUTOMATIC) for track_id in range(1, 6)]
+    _adopt_and_activate(system, depth=5)
+    system.queue.ensure_automatic_buffer(5)
+    assert len(_automatic_buffer(system)) == 5
+
+    for index, entry in enumerate(existing[:2]):
+        system.queue.mark_preparing(entry.queue_id, "A")
+        system.queue.mark_loaded(entry.queue_id, "A")
+        system.queue.mark_playing(entry.queue_id)
+        result = system.queue.ensure_automatic_buffer(5)
+        assert result is not None
+        assert result.reason_code == "PLAN_PAUSED"
+        assert len(_automatic_buffer(system)) == 4 - index
+        system.queue.mark_finished(entry.queue_id, QueueStatus.PLAYED)
+
+    assert len(system.queue.preview_automatic_selection(5).steps) == 5
+
+
 def test_concurrent_buffer_triggers_do_not_overshoot_target(tmp_path: Path) -> None:
     system = _system(tmp_path)
     _adopt_and_activate(system, depth=5)
