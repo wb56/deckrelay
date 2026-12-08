@@ -146,18 +146,19 @@ und `ui/automatic_selection_preview_dialog.py` unter `src/party_player/`.
 
 Für 2.0 verbleibende Lücken und Prüfungen:
 
-- numerisch bedienbar einstellbarer Interpretabstand; der persistente Schalter
-  „Interpretenschutz“ ist vorhanden, ersetzt aber keine Abstandskonfiguration;
-- Bedeutung und Anzeige von Pflicht-, Wunsch- und Automatiktiteln praktisch gegen
-  die vorhandene Quellenlogik prüfen; eine zusätzliche eigenständige Pflichtkategorie
-  ist nicht eindeutig belegt. Erweiterte Wunschverwaltung bleibt bei 2.1 oder später;
+- keine zusätzliche numerische Einstellung für den Interpretabstand vorsehen;
+  der vorhandene Interpretenschutz und seine bisherigen Regeln bleiben unverändert;
+  die manuelle Titelauswahl liegt beim Bediener;
+- Anzeige und Verständlichkeit vorhandener Quellen und Prioritäten praktisch prüfen;
+  eine zusätzliche eigenständige Pflichtkategorie ist nicht vorgesehen. Erweiterte
+  Wunschverwaltung bleibt bei 2.1 oder später;
 - praktische Verständlichkeits-, Fokus- und Bedienprüfung der Regel-, Vorschau- und
   Begründungsoberflächen; vorhandene Dialogtests ersetzen keine reale Sichtprüfung;
 - reale VLC-Hörprüfung von Start, Wiederaufnahme und Übergängen sowie Sichtprüfung
   der PR-#77-Korrekturen in der Windows-Matrix einschließlich Monitor-/DPI-Wechsel.
   Historische E8-Ergebnisse aus PR #41 sind dafür keine aktuelle Abnahme;
 - Gewichtung nach Abspielhäufigkeit und redaktioneller Bewertung ist vorhanden;
-  eine darüber hinausgehende Bedeutung von „Beliebtheit“ ist ungeklärt;
+  eine zusätzliche Beliebtheitsfunktion ist nicht vorgesehen;
 - Regeln müssen optional, deterministisch und erklärbar bleiben; ein
   undurchschaubares KI-System ist ausdrücklich nicht Teil von 2.0.
 
@@ -306,8 +307,8 @@ Produktfeatures:
 In empfohlener Reihenfolge:
 
 1. Vorhandene Auswahl-/Planungsbedienung und PR-#77-Korrekturen praktisch prüfen;
-   Quellenanzeige und Pflicht-/Wunsch-/Automatikverständnis klären. Nur belegte
-   Funktionslücken schließen, insbesondere die Interpretabstandskonfiguration.
+   Quellenanzeige und Verständnis der vorhandenen Prioritäten prüfen. Nur belegte
+   Funktionslücken schließen; keine zusätzliche Interpretabstandseinstellung entwickeln.
 2. Sichere Session-Recovery sichtbar und hörbar abnehmen; verbleibende allgemeine
    Wiederaufnahmebedienung, zusammenhängende Historie, CSV-Export und Auswertung
    vervollständigen. Keine automatische Wiederherstellung laufender Audioströme
@@ -325,7 +326,7 @@ In empfohlener Reihenfolge:
 
 Profile für Party, Hintergrundmusik, Tanz-/Vereinsveranstaltung, Empfang und manuellen
 DJ-Betrieb. Ein Profil soll Quelle, Auswahlregeln, Übergänge, Lautheit,
-Wiederholungsschutz, Interpretabstand, Notfallplaylist, Audioausgänge und GUI-Ansicht
+Wiederholungsschutz, Notfallplaylist, Audioausgänge und GUI-Ansicht
 gemeinsam verwalten. Persistente Einzeleinstellungen sind vorhanden; ein geschlossenes
 Profilprodukt ist nicht belegt.
 
