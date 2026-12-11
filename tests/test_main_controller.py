@@ -5004,12 +5004,14 @@ def test_automatic_start_summary_reuses_one_connection_for_candidate_rules(
 
 def test_background_preload_survives_two_selected_automatic_restart_cycles(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     controller, _view = build_controller(
         tmp_path,
         track_count=6,
         background_preload=True,
     )
+    request.addfinalizer(controller.close)
     controller.initialize()
     controller.set_player_mode("manual")
     for track_id in range(1, 7):
@@ -5017,12 +5019,11 @@ def test_background_preload_survives_two_selected_automatic_restart_cycles(
     entries = controller._queue_service.entries()
 
     def drain_until(predicate: Callable[[], bool]) -> None:
-        for _ in range(500):
-            controller._drain_background_callbacks()
-            if predicate():
-                return
-            sleep(0.01)
-        pytest.fail("Hintergrund-Preload erreichte den erwarteten Zustand nicht")
+        drain_background_until(
+            controller,
+            predicate,
+            description="Preload über zwei ausgewählte Automatik-Neustarts",
+        )
 
     controller.start_automatic_queue()
     drain_until(
