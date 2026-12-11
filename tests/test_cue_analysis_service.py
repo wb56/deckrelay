@@ -4,7 +4,9 @@ from collections.abc import Iterable, Sequence
 from concurrent.futures import CancelledError
 import logging
 from pathlib import Path
-from threading import Event
+import sys
+from threading import Event, enumerate as enumerate_threads
+import traceback
 
 import pytest
 
@@ -182,7 +184,21 @@ def test_failed_file_is_logged_and_next_analysis_still_succeeds(tmp_path: Path, 
             worker_started.clear()
             second_job = service.analyze(track)
             assert worker_started.wait(timeout=10), "Following cue job did not start"
-            second = second_job.future.result(timeout=2)
+            try:
+                second = second_job.future.result(timeout=2)
+            except TimeoutError as exc:
+                frames = sys._current_frames()
+                for thread in enumerate_threads():
+                    if thread.name.startswith("audio-analysis") and thread.ident in frames:
+                        stack = traceback.extract_stack(frames[thread.ident])
+                        exc.add_note(
+                            "Analysis worker at timeout: "
+                            + " -> ".join(
+                                f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+                                for frame in stack
+                            )
+                        )
+                raise
     finally:
         service.close()
 
