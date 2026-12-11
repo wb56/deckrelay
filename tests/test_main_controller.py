@@ -1420,6 +1420,28 @@ def test_played_queue_track_can_be_reset_and_loaded_into_deck(tmp_path: Path) ->
     assert restored.loaded_deck == "B"
 
 
+def test_skipped_queue_retry_does_not_autoload_or_start_playback(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    controller.set_automatic_deck_loading(False)
+    entry = controller._queue_service.add(1)
+    other = controller._queue_service.add(1)
+    controller._queue_service.mark_skipped(
+        entry.queue_id, "Unterbrochen", code="RECOVERY_INTERRUPTED_PLAYBACK"
+    )
+    controller.automatic_deck_loading = True
+    other_before = controller._queue_service.entry(other.queue_id)
+
+    controller.retry_queue_track(entry.queue_id)
+
+    restored = controller._queue_service.entry(entry.queue_id)
+    assert restored is not None and restored.status is QueueStatus.WAITING
+    assert controller._queue_service.entry(other.queue_id) == other_before
+    assert controller.deck_a.model.loaded_track is None
+    assert controller.deck_b.model.loaded_track is None
+    assert not controller._automatic_run_active
+
+
 def test_manual_load_applies_gain_before_first_playback_sample(tmp_path: Path) -> None:
     controller, _view = build_controller(tmp_path, replaygain_db=-6.0)
     controller.initialize()

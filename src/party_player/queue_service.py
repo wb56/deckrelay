@@ -583,6 +583,7 @@ class QueueService:
             )
 
     def retry(self, queue_id: int) -> None:
+        """Manually requeue a failed or skipped entry, preserving playback history."""
         self._validate_transition(queue_id, QueueStatus.WAITING)
         self._repository.retry_queue_entry(queue_id)
         self._set_lock_components(queue_id, system=False)

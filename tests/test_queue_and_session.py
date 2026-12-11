@@ -1415,6 +1415,75 @@ def test_skipped_entry_keeps_visible_reason_and_structured_audit_event(tmp_path:
     assert '"reason": "Titel liegt innerhalb des Wiederholungsschutzes"' in audit["details"]
 
 
+@pytest.mark.parametrize("status", ["skipped", "failed", "recovered"])
+def test_manual_retry_preserves_order_other_entries_and_history(
+    tmp_path: Path, status: str
+) -> None:
+    database = database_with_tracks(tmp_path / "manual-retry.db")
+    repository = PartyPlayerRepository(database)
+    session = repository.create_session("Retry")
+    service = QueueService(repository, TrackRepository(database), session.session_id)
+    entry = service.add(1)
+    other = service.add(2)
+    if status == "recovered":
+        service.mark_preparing(entry.queue_id, "A")
+        service.mark_loaded(entry.queue_id, "A", DeckOrigin.MANUAL)
+        service.mark_playing(entry.queue_id)
+        PartySessionService(repository).restore_or_start()
+        assert service.entry(entry.queue_id).skip_code == "RECOVERY_INTERRUPTED_PLAYBACK"  # type: ignore[union-attr]
+    elif status == "failed":
+        service.mark_error(entry.queue_id)
+    else:
+        service.mark_skipped(entry.queue_id, "Manuell übersprungen")
+    before = service.entry(entry.queue_id)
+    other_before = service.entry(other.queue_id)
+    history_query = (
+        "SELECT id, queue_id, completion_status, result_code, skip_code FROM play_history"
+    )
+    with database.connect() as connection:
+        history_before = [tuple(row) for row in connection.execute(history_query)]
+    if status == "recovered":
+        assert len(history_before) == 1
+
+    service.retry(entry.queue_id)
+
+    restored = service.entry(entry.queue_id)
+    assert restored is not None and before is not None
+    assert restored.status is QueueStatus.WAITING
+    assert restored.position == before.position
+    assert restored.loaded_deck is None
+    assert restored.deck_origin is None
+    assert restored.played_at is None
+    assert restored.skip_reason is None
+    assert restored.skip_code is None
+    assert restored.failure_code is None
+    assert service.entry(other.queue_id) == other_before
+    with database.connect() as connection:
+        history_after = [tuple(row) for row in connection.execute(history_query)]
+    assert history_after == history_before
+
+
+@pytest.mark.parametrize(
+    "status", ["waiting", "preparing", "ready", "playing", "played", "removed"]
+)
+def test_repository_retry_rejects_non_retryable_states(tmp_path: Path, status: str) -> None:
+    database = database_with_tracks(tmp_path / "retry-invalid.db")
+    repository = PartyPlayerRepository(database)
+    session = repository.create_session("Invalid retry")
+    entry = repository.add_queue_entry(session.session_id, 1)
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE party_queue SET status = ? WHERE id = ?", (status, entry.queue_id)
+        )
+    before = repository.list_queue(session.session_id)
+    with pytest.raises(ValueError, match="fehlgeschlagene oder übersprungene"):
+        repository.retry_queue_entry(entry.queue_id)
+    service = QueueService(repository, TrackRepository(database), session.session_id)
+    with pytest.raises(ValueError):
+        service.retry(entry.queue_id)
+    assert repository.list_queue(session.session_id) == before
+
+
 def test_queue_service_validates_complete_status_lifecycle(tmp_path: Path) -> None:
     database = database_with_tracks(tmp_path / "status-lifecycle.db")
     repository = PartyPlayerRepository(database)

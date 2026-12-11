@@ -66,6 +66,36 @@ zeigte die Oberfläche nur den allgemeinen Sessionstatus „WIEDERHERGESTELLT“
 
 ## Grenzen und weitere Schritte
 
+### Bewusste Wiederholung und Hinweis (SESSION-002)
+
+Die Queue-Aktion „Wieder auf wartend setzen“ setzt übersprungene Einträge,
+einschließlich `RECOVERY_INTERRUPTED_PLAYBACK`, ausdrücklich auf `waiting` zurück.
+Der bestehende Retry-Pfad akzeptiert dazu `skipped` und `failed`. Deckzuordnung,
+Deckherkunft, Wiedergabezeitstempel und Fehler-/Skip-Gründe werden gelöscht;
+Reihenfolge, Cue-Snapshots und bestehende Historieneinträge bleiben erhalten.
+Systembedingte Sperren werden wie beim bisherigen Retry aufgehoben, manuelle
+Sperren bleiben erhalten. Bei übersprungenen Titeln löst diese Aktion selbst
+weder Autoload noch Wiedergabe aus und verändert keine anderen Queue-Einträge.
+Die bestehenden Regeln für einen späteren bewussten Start bleiben anwendbar.
+Andere Zustände werden weiterhin kontrolliert abgewiesen; `played` verwendet
+seine separate Rücksetzaktion. Das bisherige Autoload-Verhalten beim Retry
+fehlgeschlagener Einträge bleibt erhalten.
+
+Der Wiederherstellungshinweis entsteht in `MainController.initialize` aus
+`last_recovery_summary` und wird über `show_queue_warning` angezeigt.
+`MainWindow` stellt ihn neben „Party-Queue“ als einzeiliges Label dar und
+löscht ihn nach 8000 ms; ein neuer Warnhinweis kann ihn vorher ersetzen.
+Die Screenshots aus SESSION-001 belegen seinen fehlenden sichtbaren Text,
+jedoch weder die Zeit seit dem Start noch eine mögliche vorherige Überlagerung.
+Auch ein Abschneiden des langen Textes in der mit Statistik und Navigation
+geteilten Zeile lässt sich daraus nicht eindeutig nachweisen.
+
+Deshalb erfolgt hier keine vermutete GUI-Korrektur. Nächste praktische Prüfung:
+den Queue-Kopf unmittelbar nach dem Start und erneut nach mehr als acht Sekunden
+beobachten, dabei Fenstergröße und weitere Warnungen notieren. Bei erneutem
+Fehlen unmittelbar nach dem Start gezielt Aufruf, Labelgeometrie und nachfolgende
+Warnungen prüfen. Sichtbarkeit und Verständlichkeit sind bis dahin offen.
+
 Direkt aus Katalog oder Datei geladene Titel (ohne Queue-Eintrag) werden nicht
 vorgemerkt. Ein sauberes Beenden ohne `finish_session` hinterlässt `ready`-Einträge,
 die sich in der Datenbank nicht von einem Absturz unterscheiden; manuelle Vormerkungen
