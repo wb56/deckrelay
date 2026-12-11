@@ -1,5 +1,6 @@
 """Contracts and realized geometry for the catalog filter/analysis panel."""
 
+import gc
 from tkinter import TclError
 from types import SimpleNamespace
 from typing import Any, cast
@@ -320,7 +321,11 @@ def test_apply_allocated_height_does_not_repeat_identical_widget_configuration()
     assert wrapper_configurations == [210]
 
 
-def test_realized_small_filter_viewport_keeps_analysis_disclosure_reachable() -> None:
+def test_realized_small_filter_viewport_keeps_analysis_disclosure_reachable(
+    request: pytest.FixtureRequest,
+) -> None:
+    # Collect widget/font cycles on their owner thread after test locals are released.
+    request.addfinalizer(gc.collect)
     root, panel = _realized_panel(open_analysis=False)
     try:
         allocated_height = panel.height_floor() + 89
