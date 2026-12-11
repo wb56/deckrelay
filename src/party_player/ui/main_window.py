@@ -1383,7 +1383,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         options_group.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             options_group,
-            text="AUDIO UND SICHERHEIT",
+            text="AUDIO UND EINSTELLUNGEN",
             font=(theme.FONT_FAMILY, 13, "bold"),
         ).grid(row=0, column=0, columnspan=3, padx=12, pady=(10, 6), sticky="w")
         self._restore_session_switch = ctk.CTkSwitch(
@@ -1410,13 +1410,16 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         )
         audio_device_frame = ctk.CTkFrame(options_group, fg_color="transparent")
         audio_device_frame.grid(row=4, column=0, columnspan=3, padx=12, pady=5, sticky="ew")
-        ctk.CTkLabel(audio_device_frame, text="Audioausgabe:").pack(side="left", padx=(0, 8))
+        audio_device_frame.grid_columnconfigure((0, 1, 2), weight=1)
+        ctk.CTkLabel(audio_device_frame, text="Audioausgabe:").grid(
+            row=0, column=0, padx=(0, 8), pady=4, sticky="w"
+        )
         self._audio_device_menu = ctk.CTkOptionMenu(
             audio_device_frame,
             values=["Systemstandard"],
             command=self._audio_device_changed,
         )
-        self._audio_device_menu.pack(side="left", fill="x", expand=True)
+        self._audio_device_menu.grid(row=0, column=1, columnspan=2, pady=4, sticky="ew")
         self._audio_device_retry_button = ctk.CTkButton(
             audio_device_frame,
             text="Erneut anwenden",
@@ -1424,7 +1427,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             state="disabled",
             command=self._retry_audio_output_device,
         )
-        self._audio_device_retry_button.pack(side="left", padx=(10, 0))
+        self._audio_device_retry_button.grid(row=1, column=0, padx=(0, 6), pady=4, sticky="ew")
         self._audio_device_confirm_button = ctk.CTkButton(
             audio_device_frame,
             text="Ausgabe bestätigen",
@@ -1432,27 +1435,54 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             state="disabled",
             command=self._confirm_audio_output_device,
         )
-        self._audio_device_confirm_button.pack(side="left", padx=(6, 0))
+        self._audio_device_confirm_button.grid(row=1, column=1, padx=(0, 6), pady=4, sticky="ew")
         ctk.CTkButton(
             audio_device_frame,
             text="Normalisierung…",
             width=130,
             command=self._edit_normalization_settings,
-        ).pack(side="left", padx=(10, 0))
+        ).grid(row=1, column=2, pady=4, sticky="ew")
         self._audio_device_recovery_label = ctk.CTkLabel(
             options_group,
             text="Audioausgabe bereit",
             anchor="w",
         )
         self._audio_device_recovery_label.grid(
-            row=5, column=0, columnspan=2, padx=12, pady=(0, 8), sticky="ew"
+            row=5, column=0, columnspan=3, padx=12, pady=(0, 8), sticky="ew"
         )
+        emergency_group = ctk.CTkFrame(mixer, corner_radius=8)
+        self._preparation_emergency_group = emergency_group
+        emergency_group.grid(row=2, column=0, columnspan=2, padx=12, pady=6, sticky="ew")
+        emergency_group.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            emergency_group,
+            text="NOTFALL UND REPARATUR",
+            font=(theme.FONT_FAMILY, 13, "bold"),
+        ).grid(row=0, column=0, padx=12, pady=(10, 4), sticky="w")
+        self._emergency_summary_label = ctk.CTkLabel(
+            emergency_group, text="Notfallstatus wird geladen…", anchor="w", justify="left"
+        )
+        self._emergency_summary_label.grid(row=1, column=0, padx=12, pady=4, sticky="ew")
+        self._emergency_expanded = False
+        self._emergency_attention = False
+        self._emergency_toggle = ctk.CTkButton(
+            emergency_group,
+            text="Notfallaktionen und Reparatur anzeigen ▾",
+            fg_color="transparent",
+            command=self._toggle_emergency_panel,
+        )
+        self._emergency_toggle.grid(row=2, column=0, padx=12, pady=(0, 8), sticky="ew")
+        emergency_body = ctk.CTkFrame(emergency_group, fg_color="transparent")
+        self._emergency_body = emergency_body
+        emergency_body.grid(row=3, column=0, padx=4, pady=(0, 6), sticky="ew")
+        emergency_body.grid_columnconfigure(0, weight=1)
+        emergency_body.grid_remove()
         global_recovery_frame = ctk.CTkFrame(
-            options_group,
+            emergency_body,
             border_width=2,
             border_color=("#B91C1C", "#EF4444"),
         )
-        global_recovery_frame.grid(row=5, column=2, padx=(6, 12), pady=(0, 8), sticky="e")
+        global_recovery_frame.grid(row=3, column=0, padx=8, pady=(0, 8), sticky="ew")
         ctk.CTkLabel(
             global_recovery_frame,
             text="⚠ GLOBALE MASSNAHME",
@@ -1469,28 +1499,26 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         )
         self._global_audio_recovery_button.pack(padx=8, pady=(0, 7))
         self._recovery_return_requirements_label = ctk.CTkLabel(
-            options_group,
+            emergency_group,
             text="",
             anchor="w",
             justify="left",
             font=(theme.FONT_FAMILY, 12),
         )
         self._recovery_return_requirements_label.grid(
-            row=6, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
+            row=4, column=0, padx=12, pady=(0, 10), sticky="ew"
         )
         self._recovery_return_requirements_label.grid_remove()
         self._recovery_resume_button = ctk.CTkButton(
-            options_group,
+            emergency_group,
             text="Automatik sicher fortsetzen…",
             state="disabled",
             command=self._request_recovery_automatic_resume,
         )
-        self._recovery_resume_button.grid(
-            row=7, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
-        )
+        self._recovery_resume_button.grid(row=5, column=0, padx=12, pady=(0, 10), sticky="ew")
         self._recovery_resume_button.grid_remove()
         self._unresolved_incident_frame = ctk.CTkFrame(
-            options_group,
+            emergency_group,
             border_width=2,
             border_color=("#B45309", "#F59E0B"),
         )
@@ -1523,9 +1551,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             fg_color="transparent",
             command=self._unresolved_incident_frame.grid_remove,
         ).grid(row=1, column=1, padx=10, pady=(3, 8))
-        self._unresolved_incident_frame.grid(
-            row=7, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
-        )
+        self._unresolved_incident_frame.grid(row=6, column=0, padx=12, pady=(0, 10), sticky="ew")
         self._unresolved_incident_frame.grid_remove()
         self._emergency_profile_labels = {
             "Alles stumm": EmergencyActionProfile.MUTE_ALL,
@@ -1534,26 +1560,26 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             "Sicher zurücksetzen": EmergencyActionProfile.SAFE_RESET,
         }
         emergency_action_frame = ctk.CTkFrame(
-            options_group,
+            emergency_body,
             border_width=2,
             border_color=("#991B1B", "#EF4444"),
         )
-        emergency_action_frame.grid(
-            row=8, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
-        )
+        emergency_action_frame.grid(row=0, column=0, padx=8, pady=(0, 10), sticky="ew")
         emergency_action_frame.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             emergency_action_frame,
             text="NOTFALLAKTION",
             font=(theme.FONT_FAMILY, 13, "bold"),
             text_color=("#991B1B", "#FCA5A5"),
-        ).grid(row=0, column=0, padx=10, pady=10, sticky="w")
+        ).grid(row=0, column=0, columnspan=3, padx=10, pady=(8, 0), sticky="w")
         self._emergency_profile_menu = ctk.CTkOptionMenu(
             emergency_action_frame,
             values=list(self._emergency_profile_labels),
             command=self._emergency_profile_changed,
         )
-        self._emergency_profile_menu.grid(row=0, column=1, padx=8, pady=10, sticky="ew")
+        self._emergency_profile_menu.grid(
+            row=1, column=0, columnspan=2, padx=10, pady=10, sticky="ew"
+        )
         self._emergency_hold_button = ctk.CTkButton(
             emergency_action_frame,
             text="1 Sekunde halten",
@@ -1561,15 +1587,13 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             fg_color=("#B91C1C", "#DC2626"),
             hover_color=("#991B1B", "#B91C1C"),
         )
-        self._emergency_hold_button.grid(row=0, column=2, padx=10, pady=10)
+        self._emergency_hold_button.grid(row=1, column=2, padx=10, pady=10)
         self._emergency_hold_after_id: str | None = None
         self._emergency_hold_triggered = False
         self._emergency_hold_button.bind("<ButtonPress-1>", self._begin_emergency_hold, add="+")
         self._emergency_hold_button.bind("<ButtonRelease-1>", self._cancel_emergency_hold, add="+")
-        self._emergency_dashboard_frame = ctk.CTkFrame(options_group)
-        self._emergency_dashboard_frame.grid(
-            row=9, column=0, columnspan=3, padx=12, pady=(0, 10), sticky="ew"
-        )
+        self._emergency_dashboard_frame = ctk.CTkFrame(emergency_body)
+        self._emergency_dashboard_frame.grid(row=1, column=0, padx=8, pady=(0, 10), sticky="ew")
         self._emergency_dashboard_label = ctk.CTkLabel(
             self._emergency_dashboard_frame,
             text="NOTFALLSTATUS wird geladen…",
@@ -1577,30 +1601,33 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             justify="left",
             font=(theme.FONT_FAMILY, 12),
         )
-        self._emergency_dashboard_label.pack(fill="x", padx=10, pady=8)
         emergency_recovery_actions = ctk.CTkFrame(
             self._emergency_dashboard_frame, fg_color="transparent"
         )
         emergency_recovery_actions.pack(fill="x", padx=10, pady=(0, 8))
+        for column in range(3):
+            emergency_recovery_actions.grid_columnconfigure(column, weight=1)
         ctk.CTkLabel(
             emergency_recovery_actions,
             text="DECKBEZOGENE MASSNAHMEN",
             font=(theme.FONT_FAMILY, 11, "bold"),
-        ).pack(side="left", padx=(0, 10))
+        ).grid(row=0, column=0, columnspan=3, pady=8, sticky="w")
         ctk.CTkButton(
             emergency_recovery_actions,
             text="Deck A reparieren…",
             command=lambda: self._request_deck_recovery("A"),
-        ).pack(side="left", padx=(0, 6))
+        ).grid(row=1, column=0, padx=(0, 6), pady=4, sticky="ew")
         ctk.CTkButton(
             emergency_recovery_actions,
             text="Deck B reparieren…",
             command=lambda: self._request_deck_recovery("B"),
-        ).pack(side="left")
-        for text, media_type, loop in (
-            ("Pausenmusik (Schleife)…", EmergencyMediaType.BREAK_MUSIC, True),
-            ("Jingle…", EmergencyMediaType.JINGLE, False),
-            ("Ansage…", EmergencyMediaType.ANNOUNCEMENT, False),
+        ).grid(row=1, column=1, padx=(0, 6), pady=4, sticky="ew")
+        for column, (text, media_type, loop) in enumerate(
+            (
+                ("Pausenmusik (Schleife)…", EmergencyMediaType.BREAK_MUSIC, True),
+                ("Jingle…", EmergencyMediaType.JINGLE, False),
+                ("Ansage…", EmergencyMediaType.ANNOUNCEMENT, False),
+            )
         ):
             ctk.CTkButton(
                 emergency_recovery_actions,
@@ -1608,7 +1635,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                 command=lambda kind=media_type, repeat=loop: self._request_emergency_media(
                     kind, loop=repeat
                 ),
-            ).pack(side="left", padx=(6, 0))
+            ).grid(row=2, column=column, padx=(0, 6), pady=4, sticky="ew")
         immediate_replace_actions = ctk.CTkFrame(
             self._emergency_dashboard_frame,
             fg_color=("#FEE2E2", "#450A0A"),
@@ -1616,20 +1643,29 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             border_color=("#B91C1C", "#EF4444"),
         )
         immediate_replace_actions.pack(fill="x", padx=10, pady=(0, 8))
+        immediate_replace_actions.grid_columnconfigure((0, 1), weight=1)
         ctk.CTkLabel(
             immediate_replace_actions,
             text="UNZUMUTBARE AUSGABE SOFORT ERSETZEN",
             font=(theme.FONT_FAMILY, 11, "bold"),
             text_color=("#991B1B", "#FCA5A5"),
-        ).pack(side="left", padx=8, pady=7)
-        for deck_id in ("A", "B"):
+        ).grid(row=0, column=0, columnspan=2, padx=8, pady=7, sticky="w")
+        for column, deck_id in enumerate(("A", "B")):
             ctk.CTkButton(
                 immediate_replace_actions,
                 text=f"Deck {deck_id} sofort ersetzen…",
                 fg_color=("#B91C1C", "#DC2626"),
                 hover_color=("#991B1B", "#B91C1C"),
                 command=lambda selected=deck_id: self._request_immediate_replace(selected),
-            ).pack(side="left", padx=(0, 6), pady=6)
+            ).grid(row=1, column=column, padx=6, pady=6, sticky="ew")
+        self._emergency_details_expanded = False
+        self._emergency_details_toggle = ctk.CTkButton(
+            self._emergency_dashboard_frame,
+            text="Technische Statusdetails anzeigen ▾",
+            fg_color="transparent",
+            command=self._toggle_emergency_details,
+        )
+        self._emergency_details_toggle.pack(fill="x", padx=10, pady=(0, 8))
 
         diagnostic_group = ctk.CTkFrame(mixer, corner_radius=8)
         self._preparation_diagnostic_group = diagnostic_group
@@ -1734,7 +1770,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             text_color="#aaaaaa",
             wraplength=580,
             justify="left",
-        ).grid(row=5, column=0, columnspan=3, padx=12, pady=(5, 10), sticky="w")
+        ).grid(row=6, column=0, columnspan=3, padx=12, pady=(5, 10), sticky="w")
         self._mixer_panel.grid_remove()
         self._bind_gui("<Configure>", "responsive_layout", self._window_resized)
         initial_state = PresentationState(
@@ -3530,9 +3566,72 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             and dashboard.deck_b_health == "HEALTHY"
             and dashboard.audio_state == "normal"
         )
+        attention = not healthy or dashboard.current_action != "Keine"
+        summary = "Normalbetrieb" if healthy else f"⚠ {dashboard.system_state}: {dashboard.reason}"
+        if dashboard.deck_a_health != "HEALTHY" or dashboard.deck_b_health != "HEALTHY":
+            affected = ", ".join(
+                deck
+                for deck, health in (("A", dashboard.deck_a_health), ("B", dashboard.deck_b_health))
+                if health != "HEALTHY"
+            )
+            summary = f"⚠ Deck {affected} prüfen: {dashboard.reason}"
+        elif dashboard.audio_state != "normal":
+            summary = f"⚠ Audioausgabe prüfen: {dashboard.reason}"
+        if healthy and attention:
+            summary = f"⚠ Aktion läuft: {dashboard.current_action}"
+        readiness = (
+            "Notfallmedien bereit" if dashboard.media_ready else "⚠ Notfallmedien nicht bereit"
+        )
+        self._emergency_summary_label.configure(
+            text=f"{summary} · {readiness}",
+            text_color=theme.TEXT_MUTED if healthy and dashboard.media_ready else theme.WARNING,
+        )
+        self._emergency_attention = attention
+        if attention:
+            self._emergency_expanded = True
+        self._render_emergency_panel()
         self._emergency_dashboard_label.configure(
             text=text,
             text_color=("#166534", "#86EFAC") if healthy else ("#991B1B", "#FCA5A5"),
+        )
+
+    def _toggle_emergency_panel(self) -> None:
+        """Disclose existing emergency actions; active incidents keep them visible."""
+        self._emergency_expanded = not self._emergency_expanded
+        self._render_emergency_panel()
+
+    def _toggle_emergency_details(self) -> None:
+        """Show cached technical status without changing emergency operation."""
+        self._emergency_details_expanded = not self._emergency_details_expanded
+        if self._emergency_details_expanded:
+            self._emergency_dashboard_label.pack(fill="x", padx=10, pady=8)
+        else:
+            self._emergency_dashboard_label.pack_forget()
+        self._emergency_details_toggle.configure(
+            text=(
+                "Technische Statusdetails ausblenden ▴"
+                if self._emergency_details_expanded
+                else "Technische Statusdetails anzeigen ▾"
+            )
+        )
+
+    def _render_emergency_panel(self) -> None:
+        expanded = self._emergency_expanded or self._emergency_attention
+        if expanded:
+            self._emergency_body.grid()
+        else:
+            self._emergency_body.grid_remove()
+        self._emergency_toggle.configure(
+            text=(
+                "⚠ Notfallaktionen und Reparatur geöffnet"
+                if self._emergency_attention
+                else (
+                    "Notfallaktionen und Reparatur ausblenden ▴"
+                    if expanded
+                    else "Notfallaktionen und Reparatur anzeigen ▾"
+                )
+            ),
+            state="disabled" if self._emergency_attention else "normal",
         )
 
     def _request_deck_recovery(self, deck_id: str) -> None:
@@ -3878,10 +3977,13 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                 row=2, column=0, columnspan=1, padx=8, pady=4, sticky="ew"
             )
             self._overlay_panel.grid_configure(
+                row=4, column=0, columnspan=1, padx=8, pady=4, sticky="ew"
+            )
+            self._preparation_emergency_group.grid_configure(
                 row=3, column=0, columnspan=1, padx=8, pady=4, sticky="ew"
             )
             self._preparation_diagnostic_group.grid_configure(
-                row=4, column=0, columnspan=1, padx=8, pady=(4, 8), sticky="ew"
+                row=5, column=0, columnspan=1, padx=8, pady=(4, 8), sticky="ew"
             )
             return
         mixer.grid_columnconfigure(0, weight=1, uniform="mixer_groups")
@@ -3909,10 +4011,13 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             row=1, column=1, columnspan=1, padx=(6, 12), pady=(4, 6), sticky="nsew"
         )
         self._overlay_panel.grid_configure(
-            row=2, column=0, columnspan=2, padx=12, pady=(6, 10), sticky="ew"
+            row=3, column=0, columnspan=2, padx=12, pady=(6, 10), sticky="ew"
+        )
+        self._preparation_emergency_group.grid_configure(
+            row=2, column=0, columnspan=2, padx=12, pady=6, sticky="ew"
         )
         self._preparation_diagnostic_group.grid_configure(
-            row=3, column=0, columnspan=2, padx=12, pady=6, sticky="ew"
+            row=4, column=0, columnspan=2, padx=12, pady=6, sticky="ew"
         )
 
     def _show_large_layout(self, workspace: Workspace = Workspace.LIVE) -> None:
