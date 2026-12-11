@@ -26,7 +26,7 @@ spätere Version zu verschieben.
 
 | Version | Verbindlicher Umfang |
 | --- | --- |
-| 2.0 | Vorhandenen Wiedergabe-, Notfall-, Cue-, Lautheits- und GUI-Unterbau real abnehmen; verständliche regelbasierte Musik- und Queue-Planung vervollständigen; Session-Historie und belastbare Wiederaufnahme nach Absturz vervollständigen; anschließend Release- und Langzeitfreigabe. |
+| 2.0 | Vorhandenen Wiedergabe-, Notfall-, Cue-, Lautheits- und GUI-Unterbau real abnehmen; verständliche regelbasierte Musik- und Queue-Planung vervollständigen; belastbare Wiederaufnahme nach Absturz berücksichtigen; anschließend Release- und Langzeitfreigabe. Erweiterte Session-Historie und Auswertung sind zurückgestellt. |
 | 2.1 oder später | Betriebsprofile, Veranstaltungscheck und Konfigurationssicherheit sowie die vollständige erweiterte Wunsch- und Queue-Bedienung. Vorhandene technische Grundlagen dafür dürfen früher bestehen, machen den Produktbereich aber noch nicht fertig. |
 | 3.0 | Beatmatching, Beatgrid und tonhöhenerhaltendes Time-Stretching. Ferner nur nach eigener Produktentscheidung: mehr als zwei Decks, Netzwerk-/Web-Fernsteuerung, Aufnahme, Streaming, DMX, Online-Musikdienste, KI-Empfehlungen und eine allgemeine Plugin-Schnittstelle. |
 
@@ -90,9 +90,8 @@ Für 2.0 noch erforderlich:
   repräsentativem MP3-/FLAC-Material;
 - Langzeitabnahme der Hintergrundanalyse und der unabhängigen Normalisierung beider
   Decks;
-- individuelle Fade-Kurven sowie eine ausdrücklich unterschiedliche Lautheitsbehandlung
-  von Musik, Jingles und Sprache sind nicht als vollständige Funktionen belegt und für
-  2.0 noch zu entwickeln.
+- individuelle Fade-Kurven und eine unterschiedliche Lautheitsbehandlung für Musik,
+  Jingles und Sprache sind bis auf Weiteres zurückgestellt und keine Pflicht für 2.0.
 
 ### 3. Regelbasierte Musikauswahl und Queue-Planung
 
@@ -231,17 +230,12 @@ fortgesetzt.
 
 Für 2.0 verbleibende Lücken und Prüfungen:
 
-- zusammenhängende, bedienbare Session-Historie mit vollständiger zeitlicher Sicht auf
-  Wiedergaben, Übergänge und relevante manuelle Eingriffe;
 - den allgemeinen Session-Wiederaufnahmeablauf über die vorhandene Statusmeldung
   und den separaten Automatikplan-Dialog hinaus vervollständigen und praktisch
   abnehmen; nicht erneut die bereits implementierte Queue-Recovery entwickeln;
 - sichere Queue-Recovery und explizite Planentscheidung praktisch im Zusammenspiel
   prüfen; eine nahtlose Fortsetzung des früheren Audio-/Übergangszustands ist damit
   nicht zugesagt;
-- CSV-Export der Session-Historie; Excel-Unterstützung nur ohne neue problematische
-  Abhängigkeit oder als späterer Zusatz;
-- sessionbezogene Auswertung von Titeln, Interpreten, Skips und Abbrüchen;
 - reale Absturz-/Neustartabnahme mit dokumentiertem Ergebnis.
 
 Der dokumentierte Versuch vom 26. September auf `9237ff5` lieferte keine beobachtbare
@@ -309,16 +303,22 @@ In empfohlener Reihenfolge:
 1. Vorhandene Auswahl-/Planungsbedienung und PR-#77-Korrekturen praktisch prüfen;
    Quellenanzeige und Verständnis der vorhandenen Prioritäten prüfen. Nur belegte
    Funktionslücken schließen; keine zusätzliche Interpretabstandseinstellung entwickeln.
-2. Sichere Session-Recovery sichtbar und hörbar abnehmen; verbleibende allgemeine
-   Wiederaufnahmebedienung, zusammenhängende Historie, CSV-Export und Auswertung
-   vervollständigen. Keine automatische Wiederherstellung laufender Audioströme
-   aus der vorhandenen Queue-Recovery ableiten.
-3. Titelbezogene Übergangsvorbereitung um individuelle Fade-Kurven und die noch
-   fehlende medientypbezogene Lautheitsbehandlung ergänzen und hörend abnehmen.
-4. Verbleibende Quellen-, Automatik- und Recoveryzustände sowie neue Dialoge in der
-   Windows-Matrix prüfen; nur dabei gefundene echte Funktionslücken entwickeln.
-5. Die unter „implementiert, aber noch real abzunehmen“ genannten Freigabeprüfungen
-   abschließen und anschließend den Release Candidate abnehmen.
+2. Die Session-Recovery wurde im Rahmen von PR #82 praktisch geprüft. Der dort
+   dokumentierte Wiederaufnahmehinweis bleibt offen; keine erneute Entwicklung der
+   bereits vorhandenen Queue-Recovery.
+3. Weitere praktische Prüfungen im normalen Betrieb und bei Bedarf durchführen;
+   konkrete reproduzierbare Wiedergabefehler vor einer stabilen Freigabe beheben.
+4. Vor einer stabilen Freigabe die erforderlichen Release-Prüfungen durchführen.
+
+## Bis auf Weiteres zurückgestellt
+
+- Erweiterte zusammenhängende Session-Historie, CSV-Export und sessionbezogene
+  Auswertung von Titeln, Interpreten, Skips und Abbrüchen.
+- Individuelle Fade-Kurven und unterschiedliche Lautheitsbehandlung für Musik,
+  Jingles und Sprache.
+
+Diese Punkte sind keine Voraussetzung für Version 2.0; eine spätere Umsetzung ist
+nicht festgelegt. Bereits vorhandene Funktionen bleiben erhalten.
 
 ## 4. Bewusst auf Version 2.1 oder später verschoben
 
