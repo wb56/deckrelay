@@ -105,8 +105,27 @@ jobs:
         run: |
           $paths = @($env:TEST_PATHS | ConvertFrom-Json)
           if ($paths.Count -eq 0) { throw 'Test selection is empty.' }
-          python -m pytest -q --tb=short -x --no-header -m 'not real_formats' @paths
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Native Tk finalizers must not run in later audio/preload worker threads.
+          $nativeTk = @('tests/test_catalog_maintenance_dialog.py', 'tests/test_catalog_maintenance_filter_analysis_panel.py')
+          $guiPaths = @($nativeTk | Where-Object { $paths -contains 'tests' -or $paths -contains $_ })
+          $otherPaths = @($paths | Where-Object { $_ -notin $nativeTk })
+          function Invoke-SelectedPytest {
+            param([string[]]$TestPaths, [string[]]$IgnorePaths = @())
+            $report = Join-Path $env:RUNNER_TEMP ('pytest-' + [guid]::NewGuid().ToString() + '.xml')
+            $ignores = @($IgnorePaths | ForEach-Object { '--ignore=' + $_ })
+            python -m pytest -q --tb=short -x --no-header --no-summary -m 'not real_formats' "--junitxml=$report" @TestPaths @ignores
+            $testExit = $LASTEXITCODE
+            if ($testExit -ne 0) {
+              if (Test-Path -LiteralPath $report) {
+                [xml]$result = Get-Content -LiteralPath $report -Raw
+                $failure = $result.SelectSingleNode('//testcase/failure | //testcase/error')
+                if ($null -ne $failure) { Write-Output $failure.InnerText }
+              }
+              exit $testExit
+            }
+          }
+          if ($guiPaths.Count -gt 0) { Invoke-SelectedPytest -TestPaths $guiPaths }
+          if ($otherPaths.Count -gt 0) { Invoke-SelectedPytest -TestPaths $otherPaths -IgnorePaths $guiPaths }
 
   real-formats:
     needs: changes

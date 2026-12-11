@@ -1,6 +1,5 @@
 """Display-independent lifecycle tests for the catalog-maintenance dialog."""
 
-import gc
 from tkinter import TclError
 from types import SimpleNamespace
 from typing import Any, cast
@@ -1232,11 +1231,7 @@ def test_height_budget_reserves_filter_panel_outer_padding_once() -> None:
 
 @pytest.mark.parametrize("width", (760, 979, 980))
 @pytest.mark.parametrize("height", (620, 820))
-def test_realized_dialog_distributes_height_for_layout_states(
-    width: int, height: int, request: pytest.FixtureRequest
-) -> None:
-    # destroy() leaves Python font cycles; later worker-side GC must not own them.
-    request.addfinalizer(gc.collect)
+def test_realized_dialog_distributes_height_for_layout_states(width: int, height: int) -> None:
     root, dialog = _realized_layout_dialog(width, height)
     try:
         state_a = (
