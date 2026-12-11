@@ -1,10 +1,12 @@
 """End-to-end automatic cue service tests with a deterministic PCM backend."""
 
 from collections.abc import Iterable, Sequence
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future
 import logging
 from pathlib import Path
-from threading import Event
+import sys
+from threading import Event, enumerate as enumerate_threads
+import traceback
 
 import pytest
 
@@ -17,6 +19,7 @@ from party_player.analysis import (
     SignalDetectionSettings,
 )
 from party_player.cue_points import CuePointRepository, CuePointService
+from party_player.analysis.result import CueAnalysisResult
 from party_player.database.connection import Database
 from party_player.database.migrations import migrate
 from party_player.models import Track
@@ -119,6 +122,25 @@ def build_service(
     return service, cue_points, Track(1, str(audio), "Song", "Artist", "", 120.0)
 
 
+def analysis_result(future: Future[CueAnalysisResult]) -> CueAnalysisResult:
+    """Keep the existing deadline and expose the worker location on a timeout."""
+    try:
+        return future.result(timeout=2)
+    except TimeoutError as exc:
+        frames = sys._current_frames()
+        for thread in enumerate_threads():
+            if thread.name.startswith("audio-analysis") and thread.ident in frames:
+                stack = traceback.extract_stack(frames[thread.ident])
+                exc.add_note(
+                    "Analysis worker at timeout: "
+                    + " -> ".join(
+                        f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+                        for frame in stack
+                    )
+                )
+        raise
+
+
 def test_service_runs_complete_pipeline_and_persists_result(tmp_path: Path) -> None:
     worker_started = Event()
     service, cue_points, track = build_service(tmp_path, worker_started=worker_started)
@@ -126,7 +148,7 @@ def test_service_runs_complete_pipeline_and_persists_result(tmp_path: Path) -> N
     try:
         job = service.analyze(track)
         assert worker_started.wait(timeout=10), "Cue worker did not start"
-        result = job.future.result(timeout=2)
+        result = analysis_result(job.future)
     finally:
         service.close()
 
@@ -145,7 +167,7 @@ def test_service_preserves_manual_values_while_updating_automatic_result(
     service, cue_points, track = build_service(tmp_path)
     cue_points.save_manual(track, 3.0, 110.0, 6.0)
 
-    service.analyze(track).future.result(timeout=2)
+    analysis_result(service.analyze(track).future)
     service.close()
 
     stored = cue_points.get(track.id)
@@ -178,11 +200,11 @@ def test_failed_file_is_logged_and_next_analysis_still_succeeds(tmp_path: Path, 
             first = service.analyze(track)
             assert worker_started.wait(timeout=10), "First cue job did not start"
             with pytest.raises(RuntimeError, match="defekte Audiodatei"):
-                first.future.result(timeout=2)
+                analysis_result(first.future)
             worker_started.clear()
             second_job = service.analyze(track)
             assert worker_started.wait(timeout=10), "Following cue job did not start"
-            second = second_job.future.result(timeout=2)
+            second = analysis_result(second_job.future)
     finally:
         service.close()
 
@@ -209,7 +231,7 @@ def test_cancelled_analysis_persists_no_automatic_values(tmp_path: Path) -> None
     backend.release.set()
 
     with pytest.raises(CancelledError):
-        job.future.result(timeout=2)
+        analysis_result(job.future)
     service.close()
     stored = cue_points.get(track.id)
     assert stored.automatic_cue_in is None
@@ -223,7 +245,7 @@ def test_analysis_version_marks_missing_and_old_results_for_targeted_reanalysis(
     assert service.analysis_version == "silence-v1"
     assert service.needs_analysis(track.id)
 
-    service.analyze(track).future.result(timeout=2)
+    analysis_result(service.analyze(track).future)
     assert not service.needs_analysis(track.id)
     service.close()
 
@@ -238,7 +260,7 @@ def test_analysis_version_marks_missing_and_old_results_for_targeted_reanalysis(
         level_window_seconds=0.1,
     )
     assert newer.needs_analysis(track.id)
-    updated = newer.analyze(track).future.result(timeout=2)
+    updated = analysis_result(newer.analyze(track).future)
     assert updated.analysis_version == "silence-v2"
     assert not newer.needs_analysis(track.id)
     newer.close()

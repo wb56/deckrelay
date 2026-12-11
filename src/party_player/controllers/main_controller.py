@@ -2327,9 +2327,11 @@ class MainController:
 
     def retry_queue_track(self, queue_id: int) -> None:
         try:
+            entry = self._queue_service.entry(queue_id)
             self._queue.retry(queue_id)
             self._refresh_queue()
-            self._auto_load()
+            if entry is not None and entry.status is QueueStatus.FAILED:
+                self._auto_load()
         except ValueError as exc:
             self._handle_error("Erneuter Versuch nicht möglich", exc)
 

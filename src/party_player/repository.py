@@ -741,17 +741,21 @@ class PartyPlayerRepository:
         return max(0, cursor.rowcount)
 
     def retry_queue_entry(self, queue_id: int) -> None:
+        """Explicitly requeue failed or skipped entries without changing history or order."""
         with self._database.connect() as connection:
             cursor = connection.execute(
                 """UPDATE party_queue
                    SET status = 'waiting', loaded_deck = NULL, deck_origin = NULL, played_at = NULL,
                        skip_reason = NULL, failure_code = NULL, skip_code = NULL,
                        updated_at = CURRENT_TIMESTAMP
-                   WHERE id = ? AND status = 'failed'""",
+                   WHERE id = ? AND status IN ('failed', 'skipped')""",
                 (queue_id,),
             )
         if cursor.rowcount != 1:
-            raise ValueError("Nur fehlgeschlagene Queue-Einträge können erneut versucht werden")
+            raise ValueError(
+                "Nur fehlgeschlagene oder übersprungene Queue-Einträge "
+                "können wieder auf wartend gesetzt werden"
+            )
 
     def restore_artist_repetition_skips(self, session_id: int) -> int:
         """Reactivate explicit queue items rejected only by artist repetition."""

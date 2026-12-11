@@ -149,3 +149,61 @@ def test_workflow_keeps_all_jobs_and_selection_outputs() -> None:
     for key in ("static", "run_tests", "formats", "tests"):
         assert "      " + key + ": ${{ steps.select.outputs." + key + " }}" in changes
     assert "./scripts/Select-CiTests.ps1 @arguments" in changes
+
+
+@pytest.mark.parametrize("selection", ["broad", "gui", "other", "mixed"])
+@pytest.mark.parametrize("pytest_exit", [0, 7])
+def test_native_tk_runs_in_a_separate_process_without_losing_tests(
+    tmp_path: Path, selection: str, pytest_exit: int
+) -> None:
+    native_tk = [
+        "tests/test_catalog_maintenance_dialog.py",
+        "tests/test_catalog_maintenance_filter_analysis_panel.py",
+    ]
+    other = "tests/test_main_controller.py"
+    paths = {
+        "broad": ["tests"],
+        "gui": native_tk[:1],
+        "other": [other],
+        "mixed": [native_tk[1], other],
+    }[selection]
+    workflow = (ROOT / ".github/workflows/quality.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: Run selected tests without real formats\n", 1)[1]
+    body = step.split("        run: |\n", 1)[1].split("\n  real-formats:", 1)[0]
+    script = "\n".join(line[10:] for line in body.splitlines())
+    stub = (
+        "function python { "
+        "ConvertTo-Json -InputObject @($args) -Compress; "
+        "$global:LASTEXITCODE = [int]$env:FAKE_PYTEST_EXIT }; "
+    )
+    env = os.environ.copy()
+    env.update(
+        TEST_PATHS=json.dumps(paths),
+        RUNNER_TEMP=str(tmp_path),
+        FAKE_PYTEST_EXIT=str(pytest_exit),
+    )
+    completed = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", "$ErrorActionPreference='Stop';" + stub + script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = [json.loads(line) for line in completed.stdout.splitlines()]
+    assert completed.returncode == pytest_exit, completed.stderr
+    expected_gui = native_tk if selection == "broad" else [p for p in paths if p in native_tk]
+    expected_other = [p for p in paths if p not in native_tk]
+    expected = ([expected_gui] if expected_gui else []) + (
+        [expected_other] if expected_other else []
+    )
+    if pytest_exit:
+        expected = expected[:1]
+    assert len(calls) == len(expected)
+    for call, selected in zip(calls, expected, strict=True):
+        assert [p for p in call if p == "tests" or p.startswith("tests/")] == selected
+        for flag in ("--tb=short", "-x", "--no-header", "--no-summary"):
+            assert flag in call
+        assert "not real_formats" in call
+    if selection == "broad" and not pytest_exit:
+        assert all("--ignore=" + path in calls[1] for path in native_tk)
+        assert not any(arg.startswith("--ignore=") for arg in calls[0])

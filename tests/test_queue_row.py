@@ -486,8 +486,10 @@ def test_more_menu_remains_actionable_after_live_status_update(monkeypatch) -> N
     assert invoked == [4]
 
 
+@pytest.mark.parametrize("skip_code", ["TRACK_REPETITION", "RECOVERY_INTERRUPTED_PLAYBACK"])
 def test_more_menu_offers_repetition_override_and_does_not_treat_priority_as_lock(
     monkeypatch,
+    skip_code: str,
 ) -> None:
     invoked: list[int] = []
     reset_to_waiting: list[int] = []
@@ -522,7 +524,7 @@ def test_more_menu_offers_repetition_override_and_does_not_treat_priority_as_loc
         source="PLAYLIST",
         priority=300,
         skip_reason="Titel wurde vor Kurzem gespielt",
-        skip_code="TRACK_REPETITION",
+        skip_code=skip_code,
     )
     row.bind_entry(replace(base, entry=entry))
 
@@ -532,6 +534,10 @@ def test_more_menu_offers_repetition_override_and_does_not_treat_priority_as_loc
     assert "Sperren" in commands
     assert "Entsperren" not in commands
     commands["Wieder auf wartend setzen"]()
-    commands["Trotzdem abspielen"]()
     assert reset_to_waiting == [9]
-    assert invoked == [9]
+    if skip_code == "TRACK_REPETITION":
+        commands["Trotzdem abspielen"]()
+        assert invoked == [9]
+    else:
+        assert "Trotzdem abspielen" not in commands
+        assert invoked == []

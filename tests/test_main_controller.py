@@ -1420,6 +1420,28 @@ def test_played_queue_track_can_be_reset_and_loaded_into_deck(tmp_path: Path) ->
     assert restored.loaded_deck == "B"
 
 
+def test_skipped_queue_retry_does_not_autoload_or_start_playback(tmp_path: Path) -> None:
+    controller, _view = build_controller(tmp_path)
+    controller.initialize()
+    controller.set_automatic_deck_loading(False)
+    entry = controller._queue_service.add(1)
+    other = controller._queue_service.add(1)
+    controller._queue_service.mark_skipped(
+        entry.queue_id, "Unterbrochen", code="RECOVERY_INTERRUPTED_PLAYBACK"
+    )
+    controller.automatic_deck_loading = True
+    other_before = controller._queue_service.entry(other.queue_id)
+
+    controller.retry_queue_track(entry.queue_id)
+
+    restored = controller._queue_service.entry(entry.queue_id)
+    assert restored is not None and restored.status is QueueStatus.WAITING
+    assert controller._queue_service.entry(other.queue_id) == other_before
+    assert controller.deck_a.model.loaded_track is None
+    assert controller.deck_b.model.loaded_track is None
+    assert not controller._automatic_run_active
+
+
 def test_manual_load_applies_gain_before_first_playback_sample(tmp_path: Path) -> None:
     controller, _view = build_controller(tmp_path, replaygain_db=-6.0)
     controller.initialize()
@@ -4982,12 +5004,14 @@ def test_automatic_start_summary_reuses_one_connection_for_candidate_rules(
 
 def test_background_preload_survives_two_selected_automatic_restart_cycles(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     controller, _view = build_controller(
         tmp_path,
         track_count=6,
         background_preload=True,
     )
+    request.addfinalizer(controller.close)
     controller.initialize()
     controller.set_player_mode("manual")
     for track_id in range(1, 7):
@@ -4995,12 +5019,11 @@ def test_background_preload_survives_two_selected_automatic_restart_cycles(
     entries = controller._queue_service.entries()
 
     def drain_until(predicate: Callable[[], bool]) -> None:
-        for _ in range(500):
-            controller._drain_background_callbacks()
-            if predicate():
-                return
-            sleep(0.01)
-        pytest.fail("Hintergrund-Preload erreichte den erwarteten Zustand nicht")
+        drain_background_until(
+            controller,
+            predicate,
+            description="Preload über zwei ausgewählte Automatik-Neustarts",
+        )
 
     controller.start_automatic_queue()
     drain_until(
