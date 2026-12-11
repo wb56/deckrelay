@@ -649,6 +649,20 @@ DeckRelay starts in the Live workspace.
 When no operational session is active, the last selected workspace may be
 restored.
 
+### Preparation: emergency disclosure (DECKRELAY-GUI-001)
+
+Playback/automation and audio/settings remain separate groups. Emergency actions and
+repair now have their own group with a compact operating/readiness summary. In normal
+operation, “Notfallaktionen und Reparatur anzeigen” opens all existing actions;
+“Technische Statusdetails anzeigen” reveals the cached technical dashboard separately.
+Deck/audio faults, a non-normal emergency system state or an active emergency action
+keep the actions open. Missing emergency media remain an explicit readiness warning.
+Recovery-return requirements and unresolved incidents remain outside the disclosure.
+No controller commands, hold duration, confirmation or recovery conditions change.
+
+The general resolution/DPI and monitor-transfer acceptance remains separate from the
+owner's visual/interaction acceptance of this change; neither is implied by GUI tests.
+
 ### Workspace selector in Large presentation
 
 In Compact presentation, Live and Preparation are mutually exclusive main

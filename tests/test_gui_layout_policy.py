@@ -1,5 +1,6 @@
 import importlib
 import inspect
+from dataclasses import replace
 
 import pytest
 
@@ -25,6 +26,7 @@ from party_player.ui.main_window import (
 )
 from party_player.ui.compact_deck_presentation import compact_deck_presentation
 from party_player.ui.mixer_panel import MixerPanel
+from party_player.controllers.main_controller import EmergencyDashboardViewModel
 from party_player.enums import DeckState
 from party_player.models import Deck, QueueStats, Track
 from party_player.presentation import (
@@ -137,6 +139,86 @@ class MappedGridDouble:
 
     def winfo_ismapped(self) -> bool:
         return self.mapped
+
+
+@pytest.mark.parametrize(
+    "changes,attention,summary",
+    [
+        ({}, False, "Normalbetrieb · Notfallmedien bereit"),
+        ({"media_ready": False}, False, "⚠ Notfallmedien nicht bereit"),
+        ({"system_state": "DEGRADED", "reason": "Deck ausgefallen"}, True, "Deck ausgefallen"),
+        ({"deck_a_health": "FAILED"}, True, "⚠"),
+        ({"deck_b_health": "FAILED"}, True, "⚠"),
+        ({"audio_state": "device_lost"}, True, "⚠"),
+        ({"current_action": "REPAIR_DECK_A"}, True, "REPAIR_DECK_A"),
+    ],
+)
+def test_emergency_summary_and_disclosure_follow_cached_state(
+    changes: dict[str, object], attention: bool, summary: str
+) -> None:
+    dashboard = EmergencyDashboardViewModel(
+        "NORMAL",
+        "Bereit",
+        "HEALTHY",
+        "HEALTHY",
+        "lokal",
+        "lokal",
+        "normal",
+        True,
+        "Medien geprüft",
+        "Keine",
+        "OK",
+    )
+    window = object.__new__(MainWindow)
+    window._emergency_summary_label = ConfigureDouble()
+    window._emergency_dashboard_label = ConfigureDouble()
+    window._emergency_toggle = ConfigureDouble()
+    window._emergency_body = MappedGridDouble(mapped=False)
+    window._emergency_expanded = False
+    window._emergency_attention = False
+
+    window.show_emergency_dashboard(replace(dashboard, **changes))
+
+    assert summary in window._emergency_summary_label.values["text"]
+    assert window._emergency_body.mapped is attention
+    assert window._emergency_toggle.values["state"] == ("disabled" if attention else "normal")
+    assert "Quelle A: lokal" in window._emergency_dashboard_label.values["text"]
+    window._toggle_emergency_panel()
+    assert window._emergency_body.mapped is True
+    window._toggle_emergency_panel()
+    assert window._emergency_body.mapped is attention
+
+    # Returning to normal must not close controls under the operator's pointer.
+    window._emergency_expanded = True
+    window.show_emergency_dashboard(dashboard)
+    assert window._emergency_body.mapped is True
+    assert window._emergency_toggle.values["state"] == "normal"
+    window._toggle_emergency_panel()
+    assert window._emergency_body.mapped is False
+
+
+def test_technical_emergency_details_are_independent_of_actions() -> None:
+    class PackedLabel(ConfigureDouble):
+        mapped = False
+
+        def pack(self, **_values: object) -> None:
+            self.mapped = True
+
+        def pack_forget(self) -> None:
+            self.mapped = False
+
+    window = object.__new__(MainWindow)
+    window._emergency_details_expanded = False
+    window._emergency_dashboard_label = PackedLabel()
+    window._emergency_details_toggle = ConfigureDouble()
+    window._emergency_dashboard_label.configure(text="cached status")
+
+    window._toggle_emergency_details()
+    assert window._emergency_dashboard_label.mapped
+    assert "ausblenden" in window._emergency_details_toggle.values["text"]
+    window._toggle_emergency_details()
+    assert not window._emergency_dashboard_label.mapped
+    assert window._emergency_dashboard_label.values["text"] == "cached status"
 
 
 def mixer_component_double(*, mapped: bool) -> MixerPanel:
@@ -617,6 +699,7 @@ def test_preparation_groups_switch_between_large_and_compact_without_recreation(
     window._preparation_automatic_status = GridConfigureDouble()
     window._preparation_playback_group = GridConfigureDouble()
     window._preparation_safety_group = GridConfigureDouble()
+    window._preparation_emergency_group = GridConfigureDouble()
     window._overlay_panel = GridConfigureDouble()
     window._preparation_diagnostic_group = GridConfigureDouble()
 
@@ -630,10 +713,11 @@ def test_preparation_groups_switch_between_large_and_compact_without_recreation(
     groups = (
         window._preparation_playback_group,
         window._preparation_safety_group,
+        window._preparation_emergency_group,
         window._overlay_panel,
         window._preparation_diagnostic_group,
     )
-    assert [group.grid_values["row"] for group in groups] == [1, 2, 3, 4]
+    assert [group.grid_values["row"] for group in groups] == [1, 2, 3, 4, 5]
     assert {group.grid_values["column"] for group in groups} == {0}
     assert window._preparation_status_group.grid_values["columnspan"] == 1
     assert window._automatic_plan_status.grid_values["columnspan"] == 4
