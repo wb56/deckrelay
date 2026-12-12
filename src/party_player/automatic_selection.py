@@ -272,6 +272,9 @@ class AutomaticSelectionService:
             preview_random = random.Random()
             preview_random.setstate(self._random.getstate())
             prepared = self._prepare_simulation(rules)
+            unavailable_candidate_count = sum(
+                track.id in excluded_track_ids for track in prepared.candidates
+            )
             if excluded_track_ids:
                 prepared.candidates = tuple(
                     track for track in prepared.candidates if track.id not in excluded_track_ids
@@ -306,6 +309,7 @@ class AutomaticSelectionService:
             completion_reason=completion,
             completion_rationale=simulation.completion_rationale,
             supply_playlist_id=self.supply_playlist_id(),
+            unavailable_candidate_count=unavailable_candidate_count,
             planning_basis=(
                 SelectionPreviewPlanningBasis(
                     session_id=session_id,

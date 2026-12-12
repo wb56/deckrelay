@@ -160,6 +160,11 @@ _SOURCE_TEXT = {
 }
 
 _EXCLUSION_TEXT = {
+    "TRACK_MISSING": "haben keine verfügbare Musikdatei",
+    "INVALID_METADATA": "haben ungültige Pflichtmetadaten",
+    "TRACK_REPETITION": "unterliegen dem Titel-Wiederholungsschutz",
+    "ARTIST_REPETITION": "unterliegen dem Interpreten-Wiederholungsschutz",
+    "RECENT_TRACK": "wurden kürzlich gespielt",
     "SUITABILITY_APPROVAL_REQUIRED": "sind noch nicht für die automatische Auswahl freigegeben",
     "UNSUITABLE_TRACK": "sind als ungeeignet markiert",
     "BLOCKED_TRACK": "sind ausdrücklich gesperrt",
@@ -190,14 +195,13 @@ def preview_completion_text(preview: SelectionPreview) -> str:
     if preview.completion_reason is SelectionPreviewCompletion.NO_SAFE_CANDIDATE:
         detail = (
             "Kein passender weiterer Titel im gewählten Playlist-Vorrat.\n"
-            "Playlist gegebenenfalls leer oder gelöscht; Quelle und Filter prüfen.\n"
             "Kein Rückfall auf den Katalog."
             if preview.supply_playlist_id is not None
             else "Kein sicher geeigneter weiterer Kandidat verfügbar."
         )
         return (
             f"Vorschau endet nach {preview.achieved_depth} von {preview.requested_depth} Titeln:\n"
-            f"{detail}"
+            f"{detail}\n{preview_exclusion_text(preview)}"
         )
     return f"{preview.achieved_depth} Titel wie angefordert vorausberechnet."
 
@@ -222,12 +226,22 @@ def automatic_supply_options(
 
 def preview_exclusion_text(preview: SelectionPreview) -> str:
     rationale = preview.completion_rationale
+    lines = []
+    if preview.unavailable_candidate_count:
+        lines.append(
+            f"{preview.unavailable_candidate_count} Titel sind bereits in der Queue, "
+            "auf einem Deck geladen oder in dieser Sitzung automatisch vorgemerkt "
+            "(auch nach Entfernen aus der Queue)."
+        )
     if rationale is None or rationale.excluded_candidate_count == 0:
-        return "Keine geeigneten Titel gefunden."
-    lines = [
-        "Keine geeigneten Titel gefunden.",
+        lines.append(
+            "Jeder Titel wird höchstens einmal vorgeschlagen. "
+            "Der verbleibende Vorrat ist ausgeschöpft oder durch Quelle/Filter begrenzt."
+        )
+        return "\n".join(lines)
+    lines.append(
         f"{rationale.excluded_candidate_count} Titel geprüft.",
-    ]
+    )
     for item in rationale.exclusion_summary:
         explanation = _EXCLUSION_TEXT.get(
             item.reason_code, "wurden aus einem Sicherheitsgrund ausgeschlossen"
@@ -240,7 +254,9 @@ def _shorten(text: str, maximum: int) -> str:
     return text if len(text) <= maximum else f"{text[: maximum - 1]}…"
 
 
-def present_preview_step(step: SelectionPreviewStep) -> PreviewStepPresentation:
+def present_preview_step(
+    step: SelectionPreviewStep, supply_playlist_id: int | None = None
+) -> PreviewStepPresentation:
     rationale = step.rationale
     selected = next(
         (
@@ -259,6 +275,11 @@ def present_preview_step(step: SelectionPreviewStep) -> PreviewStepPresentation:
     relaxation = " · Regeln gelockert" if step.relaxation_stage != "STRICT" else ""
     summary = f"{step.position}. {artist} – {title}\n{_shorten(reason, 52)}{relaxation}"
     detail = _detail_text(step, selected, reason)
+    if supply_playlist_id is not None:
+        detail = detail.replace(
+            "Quelle: Automatische Katalogauswahl",
+            f"Quelle: Automatische Auswahl aus Playlist-Vorrat (#{supply_playlist_id})",
+        )
     return PreviewStepPresentation(summary, detail)
 
 
@@ -708,7 +729,7 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._created.configure(text=f"Erstellt: {preview.created_at:%d.%m.%Y %H:%M:%S}")
         self._status.configure(text=preview_completion_text(preview), text_color=theme.TEXT_MUTED)
         for row, step in enumerate(preview.steps):
-            presentation = present_preview_step(step)
+            presentation = present_preview_step(step, preview.supply_playlist_id)
             selected = ctk.BooleanVar(value=True)
             checkbox = ctk.CTkCheckBox(
                 self._list,
@@ -726,7 +747,7 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         if hasattr(self, "_use"):
             self._update_primary_action()
         if preview.steps:
-            first = present_preview_step(preview.steps[0])
+            first = present_preview_step(preview.steps[0], preview.supply_playlist_id)
             self._detail_text.configure(text=first.detail)
         else:
             self._detail_text.configure(text=preview_exclusion_text(preview))

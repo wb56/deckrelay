@@ -73,6 +73,16 @@ personenbezogene Wunschdaten werden nicht übernommen.
 
 ## Übernommene E8-Korrekturen aus PR #41
 
+Die Auswahlgründe kennzeichnen einen Playlist-Vorrat mit seiner ID, unabhängig
+von der Queue-Herkunft `AUTOMATIC`. Bei vorzeitigem Ende zeigt die Vorschau
+bekannte Regelausschlüsse sowie die Anzahl der bereits vor der Bewertung
+ausgefilterten Queue-/Sitzungsvormerkungen (`unavailable_candidate_count`).
+Automatisch vorgemerkte Titel bleiben innerhalb derselben Sitzung auch nach
+Entfernen aus der Queue ausgeschlossen. Jeder Titel erscheint höchstens einmal
+in einer Vorschau. Eine kurze Vorschau bedeutet daher nicht, dass die Playlist
+leer oder gelöscht ist. Quelle und Katalogfilter können den Vorrat zusätzlich
+begrenzen; für diese Fälle wird keine unbelegte Einzelursache behauptet.
+
 Beim Anhängen bleiben Vorschläge als `AUTOMATIC` mit Priorität 100 gekennzeichnet;
 manuelle Titel, Gastwünsche und Playlists behalten ihren Vorrang. Nach explizitem
 „Neu berechnen“ wird nur mit aktivem Plan und erfolgreich bereitgestelltem

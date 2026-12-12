@@ -126,6 +126,18 @@ def test_preview_never_repeats_a_track_to_fill_requested_depth() -> None:
     assert preview.completion_reason is SelectionPreviewCompletion.NO_SAFE_CANDIDATE
 
 
+def test_preview_counts_only_unavailable_candidates_in_selected_supply() -> None:
+    selector = AutomaticSelectionService(
+        _Tracks((_track(1), _track(2), _track(3))),
+        _History({}, []),
+        recent_track_limit=0,
+    )
+    preview = selector.preview(TrackSelectionService(), 5, excluded_track_ids=frozenset({1, 2, 99}))
+    assert [step.track_id for step in preview.steps] == [3]
+    assert preview.unavailable_candidate_count == 2
+    assert preview.completion_reason is SelectionPreviewCompletion.NO_SAFE_CANDIDATE
+
+
 def test_complete_preview_loads_one_catalog_snapshot_and_preserves_sequence(
     temporary_database,
 ) -> None:

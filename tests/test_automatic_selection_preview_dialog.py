@@ -276,8 +276,32 @@ def test_no_candidate_in_playlist_supply_is_explained_without_catalog_fallback()
     )
     text = preview_completion_text(preview)
     assert "Playlist-Vorrat" in text
-    assert "leer oder gelöscht" in text
+    assert "leer oder gelöscht" not in text
     assert "Kein Rückfall" in text
+
+
+def test_playlist_shortfall_shows_reservations_and_known_exclusion() -> None:
+    from party_player.selection_decision import ExclusionReasonSummary
+
+    source = _preview(completion=SelectionPreviewCompletion.NO_SAFE_CANDIDATE)
+    preview = replace(
+        source,
+        supply_playlist_id=1,
+        unavailable_candidate_count=2,
+        completion_rationale=replace(
+            source.steps[0].rationale,
+            excluded_candidate_count=1,
+            exclusion_summary=(ExclusionReasonSummary("SUITABILITY_APPROVAL_REQUIRED", 1),),
+        ),
+    )
+    text = preview_completion_text(preview)
+    assert "2 Titel sind bereits" in text
+    assert "auch nach Entfernen" in text
+    assert "nicht für die automatische Auswahl freigegeben" in text
+    assert "leer oder gelöscht" not in text
+    detail = present_preview_step(preview.steps[0], preview.supply_playlist_id).detail
+    assert "Playlist-Vorrat (#1)" in detail
+    assert "Automatische Katalogauswahl" not in detail
 
 
 def test_request_state_blocks_duplicates_stale_results_and_close_callbacks() -> None:
@@ -373,7 +397,7 @@ def test_no_safe_candidate_replaces_initial_empty_preview_text() -> None:
 
     AutomaticSelectionPreviewDialog._accept_preview(cast(Any, dialog), generation, empty)
 
-    assert dialog._detail_text.values["text"] == "Keine geeigneten Titel gefunden."
+    assert "verbleibende Vorrat" in dialog._detail_text.values["text"]
 
 
 def test_no_safe_candidate_presents_bounded_reason_summary() -> None:
