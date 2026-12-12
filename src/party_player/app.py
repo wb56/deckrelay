@@ -322,6 +322,7 @@ class PartyPlayerApplication:
             track_selection,
             FileAvailabilityService(),
             supply_validator=automatic_selection.supply_accepts,
+            supply_cues=automatic_selection.supply_cue_snapshot,
         )
         automatic_plan_recovery = AutomaticSelectionPlanRecoveryService(
             automatic_plan_repository,

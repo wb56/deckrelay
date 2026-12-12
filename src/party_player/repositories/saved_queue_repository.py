@@ -104,6 +104,27 @@ class SavedQueueRepository:
         )
         return SavedQueue(saved_queue_id, normalized_name, normalized_entries)
 
+    def track_entry(self, saved_queue_id: int, track_id: int) -> SavedQueueEntry | None:
+        """Read the first occurrence's cues; supply selection does not repeat entries."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """SELECT id, track_id, position, cue_in, cue_out, fade_duration, cue_source
+                   FROM saved_queue_entries WHERE saved_queue_id=? AND track_id=?
+                   ORDER BY position, id LIMIT 1""",
+                (saved_queue_id, track_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return SavedQueueEntry(
+            int(row["track_id"]),
+            int(row["position"]),
+            row["cue_in"],
+            row["cue_out"],
+            row["fade_duration"],
+            str(row["cue_source"]),
+            int(row["id"]),
+        )
+
     def get(self, saved_queue_id: int) -> SavedQueue | None:
         with self._database.connect() as connection:
             queue_row = connection.execute(

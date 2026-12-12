@@ -198,6 +198,19 @@ class QueueService:
         )
         return preview
 
+    def automatic_preview_is_current(self, preview: SelectionPreview) -> bool:
+        """Reject changed supply membership or cue snapshots before queue adoption."""
+        if self._automatic_selection is None:
+            return preview.supply_playlist_id is None
+        selector = self._automatic_selection
+        if preview.supply_playlist_id != selector.supply_playlist_id():
+            return False
+        return preview.supply_playlist_id is None or all(
+            selector.supply_accepts(step.track_id)
+            and selector.supply_cue_snapshot(step.track_id)[0] == step.cue_snapshot
+            for step in preview.steps
+        )
+
     def can_supply_empty_queue_candidate(self) -> bool:
         return (
             self.empty_queue_policy is EmptyQueuePolicy.AUTOMATIC_SELECTION
@@ -1263,7 +1276,21 @@ class QueueService:
             entity_id=selected.id,
             details={"stage": stage, "source": source.value},
         )
-        added = self.add(selected.id, source=source)
+        snapshot, cue_warning = (
+            self._automatic_selection.supply_cue_snapshot(selected.id)
+            if source is QueueSource.AUTOMATIC
+            else (None, "")
+        )
+        if cue_warning:
+            self._logger.warning("Automatik-Cues: track_id=%s; %s", selected.id, cue_warning)
+        added = self.add(
+            selected.id,
+            source=source,
+            cue_in_override=snapshot.cue_in if snapshot else None,
+            cue_out_override=snapshot.cue_out if snapshot else None,
+            fade_duration_override=snapshot.fade_duration if snapshot else None,
+            cue_override_source=snapshot.cue_source if snapshot else "inherited",
+        )
         rationale = self._automatic_selection.last_rationale
         context_id = rationale.context_id if rationale is not None else resolution_context_id
         if source is QueueSource.EMERGENCY:

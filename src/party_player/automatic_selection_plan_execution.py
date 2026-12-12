@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import logging
 from threading import Lock
 from collections.abc import Callable
 
@@ -18,7 +19,7 @@ from party_player.automatic_selection_planning import (
 )
 from party_player.enums import QueueSource, QueueStatus
 from party_player.file_availability import FileAvailabilityChecker
-from party_player.models import QueueEntry
+from party_player.models import QueueEntry, SavedQueueEntry
 from party_player.repositories.automatic_selection_plan_repository import (
     AutomaticSelectionPlanConflictError,
     AutomaticSelectionPlanNotFoundError,
@@ -70,10 +71,12 @@ class AutomaticSelectionPlanExecutionService:
         file_availability: FileAvailabilityChecker,
         *,
         supply_validator: Callable[[int], bool] | None = None,
+        supply_cues: Callable[[int], tuple[SavedQueueEntry | None, str]] | None = None,
     ) -> None:
         self._plans = plans
         self._planning = planning
         self._supply_validator = supply_validator
+        self._supply_cues = supply_cues
         self._tracks = tracks
         self._rules = rules
         self._file_availability = file_availability
@@ -257,12 +260,19 @@ class AutomaticSelectionPlanExecutionService:
             if self._supply_validator is not None and not self._supply_validator(step.track_id):
                 return self._invalidate_and_pause(bundle, reason_code="AUTOMATIC_SUPPLY_CHANGED")
             track = self._tracks.get_active(step.track_id)
+            snapshot, cue_warning = (
+                self._supply_cues(step.track_id) if self._supply_cues is not None else (None, "")
+            )
             synthetic = QueueEntry(
                 -step.position,
                 step.track_id,
                 0,
                 QueueStatus.WAITING,
                 source=QueueSource.AUTOMATIC,
+                cue_in_override=snapshot.cue_in if snapshot else None,
+                cue_out_override=snapshot.cue_out if snapshot else None,
+                fade_duration_override=snapshot.fade_duration if snapshot else None,
+                cue_override_source=snapshot.cue_source if snapshot else "inherited",
             )
             decision = self._rules.evaluate(
                 synthetic,
@@ -276,10 +286,15 @@ class AutomaticSelectionPlanExecutionService:
                     bundle,
                     reason_code=self._safe_reason_code(decision.code),
                 )
+            if cue_warning:
+                logging.getLogger(__name__).warning(
+                    "Automatik-Cues: track_id=%s; %s", step.track_id, cue_warning
+                )
             updated, entry = self._plans.materialize_step(
                 plan_id,
                 step.position,
                 expected_revision,
+                **({"cue_snapshot": snapshot} if snapshot is not None else {}),
             )
             return AutomaticSelectionPlanExecutionResult(
                 AutomaticSelectionPlanExecutionStatus.MATERIALIZED,

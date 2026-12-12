@@ -243,6 +243,14 @@ class AutomaticSelectionPlanUiService:
                     not self._automatic_selection.supply_accepts(step.track_id)
                     for step in preview.steps
                 )
+                or (
+                    preview.supply_playlist_id is not None
+                    and any(
+                        self._automatic_selection.supply_cue_snapshot(step.track_id)[0]
+                        != step.cue_snapshot
+                        for step in preview.steps
+                    )
+                )
             ):
                 return PreviewAdoptionResult(PreviewAdoptionCode.STALE)
             if len(self._tracks.get_many([step.track_id for step in preview.steps])) != len(

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+import pytest
 import random
 import sqlite3
 
@@ -81,6 +82,95 @@ def test_preview_adoption_preserves_exact_sequence_and_decision_facts(tmp_path: 
     ]
     with database.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM party_queue").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("selected_index", [0, 1])
+def test_playlist_cues_reach_adopted_plan_and_continuous_buffer(
+    tmp_path: Path,
+    selected_index: int,
+) -> None:
+    from party_player.automatic_selection_plan_execution import (
+        AutomaticSelectionPlanExecutionService,
+        AutomaticSelectionPlanExecutionStatus,
+    )
+    from party_player.models import SavedQueueEntry
+    from party_player.repositories.saved_queue_repository import SavedQueueRepository
+    from party_player.track_selection import SelectionDecision
+
+    database, session_id, rules, selection, planning, repository, ui = _services(tmp_path)
+    with database.connect() as connection:
+        connection.execute("UPDATE tracks SET duration_seconds=180")
+    saved_repository = SavedQueueRepository(database)
+    playlists = [
+        saved_repository.save(
+            name,
+            [
+                SavedQueueEntry(2, 1, start, 160.0, 6.0, "snapshot"),
+                SavedQueueEntry(1, 2, start + 1, 150.0, 7.0, "snapshot"),
+            ],
+        )
+        for name, start in (("Event A", 2.0), ("Event B", 10.0))
+    ]
+    selected = playlists[selected_index]
+    selection._playlist_id_provider = lambda: selected.saved_queue_id
+    preview = _preview(session_id, rules, selection, planning, depth=2)
+    result = ui.adopt_preview(preview)
+    assert result.code is PreviewAdoptionCode.CREATED and result.plan is not None
+
+    class Available:
+        def evaluate(self, _track):
+            return SelectionDecision.allow()
+
+    execution = AutomaticSelectionPlanExecutionService(
+        repository,
+        planning,
+        TrackRepository(database),
+        rules,
+        Available(),
+        supply_validator=selection.supply_accepts,
+        supply_cues=selection.supply_cue_snapshot,
+    )
+    activated = execution.activate_draft_plan(result.plan.plan.plan_id, result.plan.plan.revision)
+    assert activated.status is AutomaticSelectionPlanExecutionStatus.ACTIVATED
+    buffered = execution.ensure_buffer(session_id, 2)
+    assert buffered.status is AutomaticSelectionPlanExecutionStatus.MATERIALIZED
+    entries = PartyPlayerRepository(database).list_queue(session_id)
+    assert [entry.track_id for entry in entries] == [step.track_id for step in preview.steps]
+    for entry, step in zip(entries, preview.steps, strict=True):
+        assert step.cue_snapshot is not None
+        assert (entry.cue_in_override, entry.cue_out_override, entry.fade_duration_override) == (
+            step.cue_snapshot.cue_in,
+            step.cue_snapshot.cue_out,
+            step.cue_snapshot.fade_duration,
+        )
+        assert entry.cue_override_source == "snapshot"
+    assert (
+        saved_repository.get(playlists[1 - selected_index].saved_queue_id)
+        == playlists[1 - selected_index]
+    )
+
+
+def test_changed_playlist_cues_make_preview_adoption_stale(tmp_path: Path) -> None:
+    from party_player.models import SavedQueueEntry
+    from party_player.queue_service import QueueService
+    from party_player.repositories.saved_queue_repository import SavedQueueRepository
+
+    database, session_id, rules, selection, planning, _, ui = _services(tmp_path)
+    with database.connect() as connection:
+        connection.execute("UPDATE tracks SET duration_seconds=180")
+    repository = SavedQueueRepository(database)
+    saved = repository.save("Event", [SavedQueueEntry(1, 1, 2.0, 160.0, 6.0, "snapshot")])
+    selection._playlist_id_provider = lambda: saved.saved_queue_id
+    preview = _preview(session_id, rules, selection, planning, depth=1)
+    repository.save("Event", [SavedQueueEntry(1, 1, 10.0, 160.0, 6.0, "snapshot")])
+    assert ui.adopt_preview(preview).code is PreviewAdoptionCode.STALE
+    queue = QueueService(
+        PartyPlayerRepository(database),
+        TrackRepository(database),
+        session_id,
+        automatic_selection=selection,
+    )
+    assert not queue.automatic_preview_is_current(preview)
 
 
 def test_stale_or_incomplete_preview_is_rejected_without_partial_persistence(

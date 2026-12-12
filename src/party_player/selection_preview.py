@@ -5,6 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from party_player.selection_decision import SelectionRationale
+from party_player.models import SavedQueueEntry
 
 
 class SelectionPreviewCompletion(StrEnum):
@@ -20,6 +21,7 @@ class SelectionPreviewStep:
     artist: str
     relaxation_stage: str
     rationale: SelectionRationale
+    cue_snapshot: SavedQueueEntry | None = None
 
 
 @dataclass(frozen=True, slots=True)

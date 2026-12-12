@@ -565,9 +565,20 @@ def test_controller_uses_worker_and_only_state_neutral_preview_boundary(source: 
     assert completed == [preview]
 
 
-def test_controller_appends_preview_to_editable_queue_in_displayed_order() -> None:
+@pytest.mark.parametrize("with_snapshot", [False, True])
+@pytest.mark.parametrize("current_source", [False, True])
+def test_controller_appends_preview_to_editable_queue_in_displayed_order(
+    with_snapshot: bool,
+    current_source: bool,
+) -> None:
+    from party_player.models import SavedQueueEntry
+
+    snapshot = SavedQueueEntry(7, 4, 2.0, 150.0, 6.0, "snapshot") if with_snapshot else None
+    original = _preview()
     preview = replace(
-        _preview(),
+        original,
+        steps=(replace(original.steps[0], cue_snapshot=snapshot),),
+        supply_playlist_id=1 if with_snapshot else None,
         planning_basis=SelectionPreviewPlanningBasis(42, "digest", 3, None, "history"),
     )
 
@@ -586,12 +597,15 @@ def test_controller_appends_preview_to_editable_queue_in_displayed_order() -> No
         ) -> tuple[int, int]:
             self.added_entries = entries
             self.source = source
-            assert not use_saved_cues
+            assert use_saved_cues
             assert replace_queue
             return len(entries), 0
 
         def entries(self) -> list[Any]:
             return []
+
+        def automatic_preview_is_current(self, _preview: SelectionPreview) -> bool:
+            return current_source
 
     class ControllerDouble:
         def __init__(self) -> None:
@@ -616,19 +630,50 @@ def test_controller_appends_preview_to_editable_queue_in_displayed_order() -> No
 
     controller = ControllerDouble()
     completed: list[tuple[int, int]] = []
+    errors: list[str] = []
 
     assert MainController.request_preview_queue_adoption(
         cast(Any, controller),
         preview,
         lambda added, skipped: completed.append((added, skipped)),
-        pytest.fail,
+        errors.append,
     )
 
+    if not current_source:
+        assert errors and "Bitte neu berechnen" in errors[0]
+        assert not controller.paused
+        assert not controller._queue_service.added_entries
+        assert not completed
+        return
+    assert not errors
     assert [entry.track_id for entry in controller._queue_service.added_entries] == [7]
     assert controller._queue_service.source == QueueSource.AUTOMATIC.value
+    adopted = controller._queue_service.added_entries[0]
+    assert (adopted.cue_in, adopted.cue_out, adopted.fade_duration) == (
+        (2.0, 150.0, 6.0) if with_snapshot else (None, None, None)
+    )
     assert controller.paused
     assert controller.refreshed
     assert completed == [(1, 0)]
+
+
+def test_preview_details_show_playlist_cues_and_fallback_warning() -> None:
+    from party_player.models import SavedQueueEntry
+
+    original = _preview().steps[0]
+    step = replace(
+        original,
+        cue_snapshot=SavedQueueEntry(7, 1, 2.0, None, 6.0, "snapshot"),
+        rationale=replace(
+            original.rationale,
+            warnings=("Fehlende Playlist-Cue-Felder erben die sicheren Katalog-/Dateiwerte.",),
+        ),
+    )
+    detail = present_preview_step(step, 1).detail
+    assert "Cue In: 2 s" in detail
+    assert "Cue Out: Katalog-/Dateiwert" in detail
+    assert "Überblenddauer: 6 s" in detail
+    assert "Fehlende Playlist-Cue-Felder" in detail
 
 
 def test_controller_extends_existing_queue_with_automatic_priority_without_replacing_it() -> None:
@@ -650,9 +695,12 @@ def test_controller_extends_existing_queue_with_automatic_priority_without_repla
             replace_queue: bool,
         ) -> tuple[int, int]:
             self.source = source
-            assert not use_saved_cues
+            assert use_saved_cues
             assert not replace_queue
             return 1, 0
+
+        def automatic_preview_is_current(self, _preview: SelectionPreview) -> bool:
+            return True
 
     class ControllerDouble:
         def __init__(self) -> None:

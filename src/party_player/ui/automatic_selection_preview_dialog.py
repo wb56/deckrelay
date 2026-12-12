@@ -275,6 +275,19 @@ def present_preview_step(
     relaxation = " · Regeln gelockert" if step.relaxation_stage != "STRICT" else ""
     summary = f"{step.position}. {artist} – {title}\n{_shorten(reason, 52)}{relaxation}"
     detail = _detail_text(step, selected, reason)
+    if step.cue_snapshot is not None:
+        snapshot = step.cue_snapshot
+        values = [
+            f"{label}: {value:g} s" if value is not None else f"{label}: Katalog-/Dateiwert"
+            for label, value in (
+                ("Cue In", snapshot.cue_in),
+                ("Cue Out", snapshot.cue_out),
+                ("Überblenddauer", snapshot.fade_duration),
+            )
+        ]
+        detail += "\nPlaylist-Cue-Snapshot: " + " · ".join(values)
+    if rationale.warnings:
+        detail += "\n" + "\n".join(rationale.warnings)
     if supply_playlist_id is not None:
         detail = detail.replace(
             "Quelle: Automatische Katalogauswahl",

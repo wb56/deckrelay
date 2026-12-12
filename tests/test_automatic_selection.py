@@ -1200,6 +1200,175 @@ def test_playlist_supply_keeps_play_count_rules_instead_of_entry_order(tmp_path:
     assert selector.preview(TrackSelectionService(), 1).steps[0].track_id == 2
 
 
+def test_playlist_supply_cues_follow_selected_playlist_in_preview_and_refill(
+    tmp_path: Path,
+) -> None:
+    from party_player.cue_points import CuePointRepository, CuePointService
+
+    database, session_id = _database(tmp_path / "supply-cues.db")
+    tracks = TrackRepository(database)
+    party = PartyPlayerRepository(database)
+    with database.connect() as connection:
+        connection.execute("UPDATE tracks SET duration_seconds=180")
+    cues = CuePointService(CuePointRepository(database), 7.0)
+    track = tracks.get(1)
+    assert track is not None
+    cues.save_manual(track, 1.0, 170.0, 7.0)
+    repository = SavedQueueRepository(database)
+    playlists = [
+        repository.save("Event A", [SavedQueueEntry(1, 1, 2.0, 150.0, 6.0, "snapshot")]),
+        repository.save("Event B", [SavedQueueEntry(1, 1, 10.0, 160.0, 9.0, "snapshot")]),
+    ]
+    selected_id = playlists[0].saved_queue_id
+    selector = AutomaticSelectionService(
+        tracks,
+        AutomaticSelectionHistory(database),
+        playlist_id_provider=lambda: selected_id,
+    )
+    rules = TrackSelectionService()
+    queue = QueueService(
+        party,
+        tracks,
+        session_id,
+        cue_points=cues,
+        selection_service=rules,
+        automatic_selection=selector,
+        empty_queue_policy=EmptyQueuePolicy.AUTOMATIC_SELECTION,
+    )
+    for saved in playlists:
+        selected_id = saved.saved_queue_id
+        queue = QueueService(
+            party,
+            tracks,
+            party.create_session(saved.name).session_id,
+            cue_points=cues,
+            selection_service=rules,
+            automatic_selection=selector,
+            empty_queue_policy=EmptyQueuePolicy.AUTOMATIC_SELECTION,
+        )
+        preview = queue.preview_automatic_selection(1)
+        snapshot = preview.steps[0].cue_snapshot
+        assert snapshot == saved.entries[0]
+        assert queue.automatic_preview_is_current(preview)
+        added = queue.get_next_candidate()
+        assert added is not None and added.source is QueueSource.AUTOMATIC
+        assert (added.cue_in_override, added.cue_out_override, added.fade_duration_override) == (
+            snapshot.cue_in,
+            snapshot.cue_out,
+            snapshot.fade_duration,
+        )
+        assert added.cue_override_source == "snapshot"
+        queue.remove(added.queue_id)
+    assert cues.get(1).manual_cue_in == 1.0
+    assert repository.get(playlists[0].saved_queue_id) == playlists[0]
+    assert repository.get(playlists[1].saved_queue_id) == playlists[1]
+    selected_id = playlists[0].saved_queue_id
+    preview = selector.preview(rules, 1)
+    selected_id = playlists[1].saved_queue_id
+    assert not queue.automatic_preview_is_current(preview)
+    selector._playlist_id_provider = None
+    catalog_preview = selector.preview(rules, 1)
+    assert catalog_preview.steps[0].cue_snapshot is None
+    assert not catalog_preview.steps[0].rationale.warnings
+
+
+@pytest.mark.parametrize(
+    ("cue_in", "cue_out", "fade", "expected", "message"),
+    [
+        (None, None, None, None, "Keine Playlist-Cue-Werte"),
+        (2.0, None, None, (2.0, None, None), "Fehlende Playlist-Cue-Felder"),
+        (80.0, 70.0, 5.0, None, "Ungültiger Playlist-Cue-Snapshot"),
+        (2.0, 200.0, 5.0, None, "Ungültiger Playlist-Cue-Snapshot"),
+        (float("inf"), 170.0, 5.0, None, "Ungültiger Playlist-Cue-Snapshot"),
+    ],
+)
+def test_playlist_supply_cue_fallback_is_safe_and_visible(
+    tmp_path: Path,
+    cue_in,
+    cue_out,
+    fade,
+    expected,
+    message: str,
+    caplog,
+) -> None:
+    database, session_id = _database(tmp_path / "supply-fallback.db")
+    with database.connect() as connection:
+        connection.execute("UPDATE tracks SET duration_seconds=180")
+    saved = SavedQueueRepository(database).save(
+        "Event", [SavedQueueEntry(1, 1, cue_in, cue_out, fade, "snapshot")]
+    )
+    selector = AutomaticSelectionService(
+        TrackRepository(database),
+        AutomaticSelectionHistory(database),
+        playlist_id_provider=lambda: saved.saved_queue_id,
+    )
+    step = selector.preview(TrackSelectionService(), 1).steps[0]
+    assert message in step.rationale.warnings[0]
+    if expected is None:
+        assert step.cue_snapshot is None
+    else:
+        assert step.cue_snapshot is not None
+        assert (
+            step.cue_snapshot.cue_in,
+            step.cue_snapshot.cue_out,
+            step.cue_snapshot.fade_duration,
+        ) == expected
+    queue = QueueService(
+        PartyPlayerRepository(database),
+        TrackRepository(database),
+        session_id,
+        automatic_selection=selector,
+        empty_queue_policy=EmptyQueuePolicy.AUTOMATIC_SELECTION,
+    )
+    added = queue.get_next_candidate()
+    assert added is not None
+    assert (added.cue_in_override, added.cue_out_override, added.fade_duration_override) == (
+        expected if expected is not None else (None, None, None)
+    )
+    assert message in caplog.text
+
+
+def test_playlist_supply_cues_are_used_by_existing_short_track_rule(tmp_path: Path) -> None:
+    from party_player.cue_points import CuePointRepository, CuePointService
+    from party_player.enums import ShortTrackPolicy
+    from party_player.short_track_policy import ShortTrackSelectionRule
+
+    database, _session_id = _database(tmp_path / "supply-short-cues.db")
+    with database.connect() as connection:
+        connection.execute("UPDATE tracks SET duration_seconds=180")
+    saved = SavedQueueRepository(database).save(
+        "Event",
+        [
+            SavedQueueEntry(1, 1, 2.0, 20.0, 5.0, "snapshot"),
+            SavedQueueEntry(2, 2, 10.0, 160.0, 6.0, "snapshot"),
+            SavedQueueEntry(2, 3, 10.0, 20.0, 5.0, "snapshot"),
+        ],
+    )
+    selector = AutomaticSelectionService(
+        TrackRepository(database),
+        AutomaticSelectionHistory(database),
+        playlist_id_provider=lambda: saved.saved_queue_id,
+    )
+    rules = TrackSelectionService(
+        (
+            ShortTrackSelectionRule(
+                CuePointService(CuePointRepository(database), 7.0),
+                policy=ShortTrackPolicy.MANUAL_ONLY,
+            ),
+        )
+    )
+    preview = selector.preview(rules, 2)
+    assert [step.track_id for step in preview.steps] == [2]
+    assert preview.steps[0].cue_snapshot == saved.entries[1]
+    assert preview.completion_rationale is not None
+    assert any(
+        item.reason_code == "SHORT_TRACK_MANUAL_ONLY"
+        for item in preview.completion_rationale.exclusion_summary
+    )
+    selected = selector.select(rules)
+    assert selected is not None and selected.id == 2
+
+
 def test_source_resolution_marks_only_automatic_emergency_as_fallback(tmp_path: Path) -> None:
     class BlockAutomaticCatalog:
         def evaluate(self, entry, _track):

@@ -1,13 +1,18 @@
 """Business rules for named reusable queues."""
 
+from __future__ import annotations
+
 from math import isfinite
 from random import shuffle
+from typing import TYPE_CHECKING
 
 from party_player.enums import QueueStatus
 from party_player.cue_points import CuePointService
 from party_player.models import SavedQueue, SavedQueueEntry, Track
-from party_player.queue_service import QueueService
 from party_player.repositories.saved_queue_repository import SavedQueueRepository
+
+if TYPE_CHECKING:
+    from party_player.queue_service import QueueService
 
 
 class SavedQueueService:

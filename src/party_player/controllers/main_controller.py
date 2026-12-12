@@ -6492,37 +6492,71 @@ class MainController:
         if session is None or basis is None or basis.session_id != session.session_id:
             failed("Die Vorschau gehört nicht mehr zur aktuellen Sitzung. Bitte neu berechnen.")
             return False
-        entries = [SavedQueueEntry(step.track_id, step.position) for step in preview.steps]
+        entries = [
+            (
+                replace(step.cue_snapshot, position=step.position)
+                if step.cue_snapshot is not None
+                else SavedQueueEntry(step.track_id, step.position)
+            )
+            for step in preview.steps
+        ]
         if not entries:
             failed("Die Vorschau enthält keine Titel.")
             return False
-        if replace_queue:
-            self._pause_automatic_queue(
-                "Eine neue bearbeitbare Queue wird aus der Auswahl zusammengestellt"
-            )
-            for entry in self._queue_service.entries():
-                if entry.source is not QueueSource.AUTOMATIC or entry.status not in {
-                    QueueStatus.PREPARING,
-                    QueueStatus.READY,
-                }:
-                    continue
-                deck = self._deck(entry.loaded_deck) if entry.loaded_deck in {"A", "B"} else None
-                if deck is not None and (
-                    deck.backend.is_playing() or deck.model.state == DeckState.PLAYING
-                ):
-                    continue
-                self._release_prepared_queue_entry(entry)
-                self._queue_service.remove_prepared(entry.queue_id)
+
+        def prepare_queue() -> None:
+            if replace_queue:
+                self._pause_automatic_queue(
+                    "Eine neue bearbeitbare Queue wird aus der Auswahl zusammengestellt"
+                )
+                for entry in self._queue_service.entries():
+                    if entry.source is not QueueSource.AUTOMATIC or entry.status not in {
+                        QueueStatus.PREPARING,
+                        QueueStatus.READY,
+                    }:
+                        continue
+                    deck = (
+                        self._deck(entry.loaded_deck) if entry.loaded_deck in {"A", "B"} else None
+                    )
+                    if deck is not None and (
+                        deck.backend.is_playing() or deck.model.state == DeckState.PLAYING
+                    ):
+                        continue
+                    self._release_prepared_queue_entry(entry)
+                    self._queue_service.remove_prepared(entry.queue_id)
+            self._start_worker(worker, "automatic-queue-adoption", "automatic-queue-adoption")
+
+        def validate() -> None:
+            try:
+                current = self._queue_service.automatic_preview_is_current(preview)
+            except Exception:
+                self._logger.exception("Playlist-Cue-Vorschau konnte nicht geprüft werden")
+                current = False
+            if current:
+                self._publish_gui_callback(prepare_queue, "automatic-queue-adoption")
+            else:
+                self._publish_gui_callback(
+                    lambda: failed("Playlist-Vorrat oder Cue-Werte geändert. Bitte neu berechnen."),
+                    "automatic-queue-adoption",
+                )
 
         def worker() -> None:
             try:
+                if not self._queue_service.automatic_preview_is_current(preview):
+                    self._publish_gui_callback(
+                        lambda: failed(
+                            "Playlist-Vorrat oder Cue-Werte geändert. Bitte neu berechnen."
+                        ),
+                        "automatic-queue-adoption",
+                    )
+                    return
                 service = self._automatic_plan_ui
                 if replace_queue and service is not None:
                     service.discard_resumable_for_session(session.session_id)
                 added, skipped = self._queue_service.add_many(
                     entries,
                     source=QueueSource.AUTOMATIC.value,
-                    use_saved_cues=False,
+                    use_saved_cues=True,
                     replace_queue=replace_queue,
                 )
             except Exception:
@@ -6542,9 +6576,9 @@ class MainController:
             self._publish_gui_callback(accepted, "automatic-queue-adoption")
 
         return self._start_worker(
-            worker,
-            "automatic-queue-adoption",
-            "automatic-queue-adoption",
+            validate,
+            "automatic-queue-validation",
+            "automatic-queue-validation",
         )
 
     def _start_worker(

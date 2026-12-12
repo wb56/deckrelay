@@ -71,7 +71,26 @@ verändern. Titel- und Interpretname sind sichere Anzeigedaten; Dateipfade und
 personenbezogene Wunschdaten werden nicht übernommen.
 
 
-## Übernommene E8-Korrekturen aus PR #41
+## Playlist-Vorrat und Cue-Snapshots
+
+Für den Playlist-Automatikvorrat übernimmt die Vorschau die gespeicherten
+Cue-In-/Cue-Out-Werte und die Überblenddauer je Titel. Die Detailanzeige nennt
+die übernommenen Werte. Bei mehrfachen Einträgen desselben Titels gilt der erste
+Eintrag nach Playlistposition und ID; die Playlist bleibt ein Auswahlvorrat,
+keine feste Abspielreihenfolge.
+
+Die bestehende `SavedQueueService.validate_snapshot`-Prüfung wird wiederverwendet.
+Fehlende Felder erben wie bisher die Katalog-/Dateiwerte. Ein ungültiger Snapshot
+wird vollständig verworfen; keine seiner Angaben gelangt als Queue-Override in
+die Wiedergabe. Stattdessen gilt die vorhandene sichere Cue-Auflösung mit ihren
+Dauerprüfungen. Dieser Rückfall steht in der Vorschau und beim Nachfüllen im
+Projektlog. Gespeicherte Playlist- und Katalogwerte werden dabei nicht verändert.
+
+Die direkte Queue-Übernahme kopiert den angezeigten Snapshot. Änderungen an Quelle,
+Mitgliedschaft oder Snapshot machen die Vorschau vor der Übernahme ungültig.
+Bei fortlaufenden Plänen werden die aktuellen Cue-Snapshots vor dem Materialisieren
+eines noch nicht eingereihten Schritts erneut gelesen und validiert. Bereits
+eingereihte Titel behalten ihre Queue-Werte. Der Katalogmodus bleibt unverändert.
 
 Die Auswahlgründe kennzeichnen einen Playlist-Vorrat mit seiner ID, unabhängig
 von der Queue-Herkunft `AUTOMATIC`. Bei vorzeitigem Ende zeigt die Vorschau
@@ -82,6 +101,8 @@ Entfernen aus der Queue ausgeschlossen. Jeder Titel erscheint höchstens einmal
 in einer Vorschau. Eine kurze Vorschau bedeutet daher nicht, dass die Playlist
 leer oder gelöscht ist. Quelle und Katalogfilter können den Vorrat zusätzlich
 begrenzen; für diese Fälle wird keine unbelegte Einzelursache behauptet.
+
+## Übernommene E8-Korrekturen aus PR #41
 
 Beim Anhängen bleiben Vorschläge als `AUTOMATIC` mit Priorität 100 gekennzeichnet;
 manuelle Titel, Gastwünsche und Playlists behalten ihren Vorrang. Nach explizitem
