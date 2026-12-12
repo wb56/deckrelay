@@ -520,6 +520,35 @@ def test_empty_playlist_does_not_refill_from_catalog_after_restart(tmp_path: Pat
     assert _automatic_buffer(system) == []
 
 
+def test_reused_deleted_playlist_id_never_switches_supply_to_new_playlist(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4))
+    selected_id = system.selection.supply_playlist_id()
+    with system.database.connect() as connection:
+        connection.execute("DELETE FROM saved_queues")
+    replacement = SavedQueueRepository(system.database).save(
+        "Neue Playlist", [SavedQueueEntry(9, 1)]
+    )
+    assert replacement.saved_queue_id == selected_id
+    assert (
+        SettingsService(PartyPlayerRepository(system.database)).automatic_selection_playlist_id()
+        == -1
+    )
+    assert system.queue.preview_automatic_selection(3).steps == ()
+    assert system.selection.select(system.rules) is None
+    # Selecting the replacement explicitly is still possible.
+    SettingsService(system.party).set_automatic_selection_playlist_id(replacement.saved_queue_id)
+    assert [step.track_id for step in system.queue.preview_automatic_selection(3).steps] == [9]
+
+
+def test_updating_existing_supply_keeps_its_explicit_selection(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4))
+    selected_id = system.selection.supply_playlist_id()
+    updated = SavedQueueRepository(system.database).save("Automatikvorrat", [SavedQueueEntry(6, 1)])
+    assert updated.saved_queue_id == selected_id
+    assert system.selection.supply_playlist_id() == selected_id
+    assert [step.track_id for step in system.queue.preview_automatic_selection(3).steps] == [6]
+
+
 def test_playlist_membership_change_makes_displayed_preview_stale(tmp_path: Path) -> None:
     system = _system(tmp_path, supply=(2, 4))
     preview = system.queue.preview_automatic_selection(2)

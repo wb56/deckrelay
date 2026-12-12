@@ -34,9 +34,16 @@ class SavedQueueRepository:
         if not entries:
             raise ValueError("Die aktuelle Queue enthält keine geplanten Titel")
         with self._database.connect() as connection:
+            created = (
+                connection.execute(
+                    """INSERT INTO saved_queues (name) VALUES (?)
+                   ON CONFLICT(name) DO NOTHING""",
+                    (normalized_name,),
+                ).rowcount
+                == 1
+            )
             connection.execute(
-                """INSERT INTO saved_queues (name) VALUES (?)
-                   ON CONFLICT(name) DO UPDATE SET updated_at = CURRENT_TIMESTAMP""",
+                "UPDATE saved_queues SET updated_at = CURRENT_TIMESTAMP WHERE name = ? COLLATE NOCASE",
                 (normalized_name,),
             )
             row = connection.execute(
@@ -45,6 +52,14 @@ class SavedQueueRepository:
             ).fetchone()
             assert row is not None
             saved_queue_id = int(row["id"])
+            if created:
+                # SQLite may reuse a deleted playlist's ID. A new row must never
+                # silently inherit that deleted playlist's automatic supply role.
+                connection.execute(
+                    """UPDATE party_settings SET value = 'playlist:-1'
+                       WHERE key = 'automatic_selection_source' AND value = ?""",
+                    (f"playlist:{saved_queue_id}",),
+                )
             connection.execute(
                 "DELETE FROM saved_queue_entries WHERE saved_queue_id = ?",
                 (saved_queue_id,),

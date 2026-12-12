@@ -11,6 +11,9 @@ Die optionale `playlist_id_provider`-Quelle ist in den bestehenden Einstellungen
 Einstellung bleibt der Katalog der Standard. Ungültige gespeicherte Werte werden als
 gesperrter Vorrat (`-1`) behandelt, niemals als Katalog. Die stabile Playlist-ID wird
 weder aus der geöffneten Playlist noch aus Widgettexten oder Queue-Herkünften abgeleitet.
+Da SQLite gelöschte IDs erneut vergeben kann, sperrt `SavedQueueRepository.save()`
+beim Neuanlegen innerhalb derselben Transaktion einen noch auf diese ID verweisenden
+Automatikvorrat. Eine neue Playlist muss ausdrücklich als Quelle gewählt werden.
 Die Oberfläche lädt die Quellen und speichert die Wahl beim Berechnen über einen Worker.
 
 `TrackRepository.automatic_selection_snapshot(playlist_id=...)` begrenzt den sichtbaren
