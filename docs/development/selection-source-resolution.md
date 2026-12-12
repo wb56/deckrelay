@@ -24,8 +24,10 @@ Die unveränderten Standardprioritäten sind Notfall 999, manuell 700, Gastwunsc
 
 Erst ohne verwendbaren Queue-Eintrag greift die konfigurierte Empty-Queue-Strategie.
 Automatisches Soft-Scoring bleibt vollständig innerhalb der automatischen
-Katalogauswahl. Deren lokale Notfall-Playlist bleibt der letzte Fallback, wenn kein
-sicherer Automatikkandidat existiert.
+Auswahl innerhalb des gewählten Automatikvorrats. Bei Katalogauswahl bleibt die lokale
+Notfall-Playlist der letzte Fallback, wenn kein sicherer Automatikkandidat existiert.
+Bei einer gespeicherten Playlist als Automatikvorrat gibt es diesen automatischen
+Fallback nicht; Vorschau und Nachfüllen bleiben ausschließlich in dieser Playlist.
 
 ## Quelle und Herkunft
 

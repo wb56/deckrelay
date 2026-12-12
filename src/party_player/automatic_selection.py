@@ -221,6 +221,7 @@ class AutomaticSelectionService:
         rule_settings: SelectionRuleSettingsRepository | None = None,
         continuity_settings: SelectionContinuitySettings | None = None,
         catalog_filter_provider: Callable[[], SelectionCatalogFilter] | None = None,
+        playlist_id_provider: Callable[[], int | None] | None = None,
     ) -> None:
         self._tracks = tracks
         self._history = history
@@ -230,6 +231,7 @@ class AutomaticSelectionService:
         self._rule_settings = rule_settings
         self._continuity_settings = continuity_settings
         self._catalog_filter_provider = catalog_filter_provider
+        self._playlist_id_provider = playlist_id_provider
         self.last_relaxation_stage = "NONE"
         self.last_rationale: SelectionRationale | None = None
         self._selection_lock = Lock()
@@ -303,6 +305,7 @@ class AutomaticSelectionService:
             steps=steps,
             completion_reason=completion,
             completion_rationale=simulation.completion_rationale,
+            supply_playlist_id=self.supply_playlist_id(),
             planning_basis=(
                 SelectionPreviewPlanningBasis(
                     session_id=session_id,
@@ -483,18 +486,35 @@ class AutomaticSelectionService:
         """Load one immutable scoring snapshot for plan configuration checks."""
         return self._load_rule_settings()
 
+    def supply_playlist_id(self) -> int | None:
+        """Return the persisted automatic supply, independent of queue origin."""
+        return self._playlist_id_provider() if self._playlist_id_provider is not None else None
+
+    def supply_accepts(self, track_id: int) -> bool:
+        """Revalidate unqueued plan steps against the current playlist supply."""
+        playlist_id = self.supply_playlist_id()
+        if playlist_id is None:
+            return True
+        return isinstance(self._tracks, TrackRepository) and self._tracks.playlist_contains(
+            playlist_id, track_id
+        )
+
     def _load_catalog_snapshot(
         self,
         previous_track_id: int | None,
     ) -> tuple[tuple[Track, ...], SelectionMetadataCatalogSnapshot]:
         loader = getattr(self._tracks, "automatic_selection_snapshot", None)
+        playlist_id = self.supply_playlist_id()
         if callable(loader):
             parameters = inspect.signature(loader).parameters
-            loaded = (
-                loader(previous_track_id=previous_track_id)
-                if "previous_track_id" in parameters
-                else loader()
-            )
+            arguments: dict[str, int | None] = {}
+            if "previous_track_id" in parameters:
+                arguments["previous_track_id"] = previous_track_id
+            if playlist_id is not None:
+                if "playlist_id" not in parameters:
+                    raise TypeError("Die Titelquelle unterstützt keinen Playlist-Vorrat")
+                arguments["playlist_id"] = playlist_id
+            loaded = loader(**arguments)
             if (
                 not isinstance(loaded, tuple)
                 or len(loaded) != 2
@@ -503,6 +523,8 @@ class AutomaticSelectionService:
                 raise TypeError("Ungültiger Auswahl-Katalogsnapshot")
             candidates, metadata = loaded
             return tuple(candidates), metadata
+        if playlist_id is not None:
+            raise TypeError("Die Titelquelle unterstützt keinen Playlist-Vorrat")
         candidates = tuple(self._tracks.automatic_candidates())
         return candidates, neutral_catalog_snapshot(candidates)
 
@@ -729,6 +751,7 @@ class AutomaticSelectionService:
                     summaries=[],
                     evaluated_count=0,
                     terminal_exclusions={},
+                    restrict_supply=False,
                 )
             )
 
@@ -750,8 +773,11 @@ class AutomaticSelectionService:
         summaries: list[CandidateEvaluation],
         evaluated_count: int,
         terminal_exclusions: dict[int, CandidateEvaluation],
+        restrict_supply: bool = True,
     ) -> Track | None:
-        if self._emergency_playlist is None:
+        if self._emergency_playlist is None or (
+            restrict_supply and self.supply_playlist_id() is not None
+        ):
             self.last_relaxation_stage = "NO_SAFE_CANDIDATE"
             self.last_rationale = self._rationale(
                 context_id,

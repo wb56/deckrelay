@@ -1167,6 +1167,39 @@ def test_local_emergency_playlist_is_last_stage_and_keeps_hard_blocks(
     assert selector.last_relaxation_stage == "NO_SAFE_CANDIDATE"
 
 
+def test_playlist_supply_never_uses_automatic_emergency_fallback(tmp_path: Path) -> None:
+    database, _session_id = _database(tmp_path / "playlist-emergency.db")
+    (tmp_path / "three.mp3").write_bytes(b"emergency audio")
+    tracks = TrackRepository(database)
+    selector = AutomaticSelectionService(
+        tracks,
+        AutomaticSelectionHistory(database),
+        emergency_playlist=LocalEmergencyPlaylistService(tracks, FileAvailabilityService(), [3]),
+        playlist_id_provider=lambda: 999,
+    )
+    assert selector.select(TrackSelectionService()) is None
+    assert selector.preview(TrackSelectionService(), 3).steps == ()
+    # Explicit emergency operation remains independent of the automatic supply.
+    emergency = selector.select_emergency(TrackSelectionService())
+    assert emergency is not None and emergency.id == 3
+
+
+def test_playlist_supply_keeps_play_count_rules_instead_of_entry_order(tmp_path: Path) -> None:
+    database, session_id = _database(tmp_path / "playlist-rules.db")
+    saved = SavedQueueRepository(database).save(
+        "Vorrat", [SavedQueueEntry(1, 1), SavedQueueEntry(2, 2)]
+    )
+    _played(PartyPlayerRepository(database), session_id, 1, datetime(2026, 7, 27, 12, 0))
+    selector = AutomaticSelectionService(
+        TrackRepository(database),
+        AutomaticSelectionHistory(database),
+        playlist_id_provider=lambda: saved.saved_queue_id,
+    )
+    chosen = selector.select(TrackSelectionService())
+    assert chosen is not None and chosen.id == 2
+    assert selector.preview(TrackSelectionService(), 1).steps[0].track_id == 2
+
+
 def test_source_resolution_marks_only_automatic_emergency_as_fallback(tmp_path: Path) -> None:
     class BlockAutomaticCatalog:
         def evaluate(self, entry, _track):

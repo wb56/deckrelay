@@ -29,6 +29,12 @@ from party_player.ui.responsive_dialog import (
 
 
 class PreviewRequester(Protocol):
+    def request_automatic_selection_sources(
+        self,
+        completed: Callable[[list[tuple[int, str]], int | None], None],
+        failed: Callable[[str], None],
+    ) -> bool: ...
+
     def automatic_preview_defaults(self) -> tuple[int, bool]: ...
 
     def selection_catalog_filter(self) -> SelectionCatalogFilter: ...
@@ -39,6 +45,8 @@ class PreviewRequester(Protocol):
         count: int,
         completed: Callable[[SelectionPreview], None],
         failed: Callable[[str], None],
+        *,
+        source: str | None = None,
     ) -> bool: ...
 
     def request_preview_adoption(
@@ -180,11 +188,36 @@ def preview_depth(raw: str) -> int:
 
 def preview_completion_text(preview: SelectionPreview) -> str:
     if preview.completion_reason is SelectionPreviewCompletion.NO_SAFE_CANDIDATE:
+        detail = (
+            "Kein passender weiterer Titel im gewählten Playlist-Vorrat.\n"
+            "Playlist gegebenenfalls leer oder gelöscht; Quelle und Filter prüfen.\n"
+            "Kein Rückfall auf den Katalog."
+            if preview.supply_playlist_id is not None
+            else "Kein sicher geeigneter weiterer Kandidat verfügbar."
+        )
         return (
-            f"Vorschau endet nach {preview.achieved_depth} von {preview.requested_depth} Titeln: "
-            "Kein sicher geeigneter weiterer Kandidat verfügbar."
+            f"Vorschau endet nach {preview.achieved_depth} von {preview.requested_depth} Titeln:\n"
+            f"{detail}"
         )
     return f"{preview.achieved_depth} Titel wie angefordert vorausberechnet."
+
+
+def automatic_supply_options(
+    playlists: list[tuple[int, str]],
+    selected: int | None,
+) -> tuple[dict[str, str | None], str]:
+    """Keep a missing selection visible instead of selecting the catalog implicitly."""
+    options: dict[str, str | None] = {"Gesamter Katalog": "catalog"}
+    active = "Gesamter Katalog"
+    for playlist_id, name in playlists:
+        label = f"Playlist: {name} (#{playlist_id})"
+        options[label] = f"playlist:{playlist_id}"
+        if playlist_id == selected:
+            active = label
+    if selected is not None and f"playlist:{selected}" not in options.values():
+        active = f"Playlist fehlt / ungültig (#{selected}) – kein Vorrat"
+        options[active] = None
+    return options, active
 
 
 def preview_exclusion_text(preview: SelectionPreview) -> str:
@@ -414,9 +447,19 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         filters.grid(row=2, column=0, padx=20, pady=(0, 6), sticky="ew")
         ctk.CTkLabel(
             filters,
-            text="1. Auswahl festlegen · Katalogfilter",
+            text="1. Automatikvorrat:",
             font=ctk.CTkFont(weight="bold"),
-        ).grid(row=0, column=0, columnspan=6, padx=8, pady=6, sticky="w")
+        ).grid(row=0, column=0, columnspan=2, padx=8, pady=6, sticky="w")
+        self._source_options: dict[str, str | None] = {}
+        self._source = ctk.StringVar(value="Quellen werden geladen…")
+        self._source_menu = ctk.CTkOptionMenu(
+            filters,
+            variable=self._source,
+            values=[self._source.get()],
+            state="disabled",
+            command=lambda _value: self._clear_result(),
+        )
+        self._source_menu.grid(row=0, column=2, columnspan=4, padx=8, pady=6, sticky="ew")
         self._filter_values: dict[str, Any] = {}
         specifications = (
             ("genres", "Genres (Komma)", ", ".join(selected_filter.genres), 1, 0, 2),
@@ -546,8 +589,33 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self.bind("<Return>", lambda _event: self._start())
         self._update_primary_action()
         self._depth_menu.focus_set()
+        self._calculate.configure(state="disabled")
+        started = requester.request_automatic_selection_sources(
+            self._accept_sources, self._source_error
+        )
+        if not started:
+            self._source_error("Automatikquellen konnten nicht geladen werden.")
+
+    def _accept_sources(self, playlists: list[tuple[int, str]], selected: int | None) -> None:
+        if self._request_state.closed:
+            return
+        self._source_options, active = automatic_supply_options(playlists, selected)
+        self._source.set(active)
+        self._source_menu.configure(values=list(self._source_options), state="normal")
+        self._calculate.configure(state="normal")
+        self._status.configure(
+            text="Ab Vorschau berechnen gespeichert, auch nach Neustart.\n"
+            "Playlist-Reihenfolge ist keine Abspielreihenfolge.",
+            text_color=theme.TEXT_MUTED,
+        )
+
+    def _source_error(self, message: str) -> None:
+        if not self._request_state.closed:
+            self._status.configure(text=message, text_color=theme.ERROR)
 
     def _start(self) -> None:
+        if hasattr(self, "_source_options") and not self._source_options:
+            return
         generation = self._request_state.begin()
         if generation is None:
             return
@@ -568,11 +636,19 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._active_filter = selected_filter
         self._clear_result()
         self._calculate.configure(state="disabled", text="Vorschau läuft…")
+        if hasattr(self, "_source_menu"):
+            self._source_menu.configure(state="disabled")
         self._status.configure(text="Vorschau wird berechnet…", text_color=theme.TEXT_MUTED)
+        source_arguments = (
+            {"source": self._source_options[self._source.get()]}
+            if hasattr(self, "_source_options")
+            else {}
+        )
         started = self._requester.request_automatic_selection_preview(
             count,
             lambda preview: self._accept_preview(generation, preview),
             lambda message: self._accept_error(generation, message),
+            **source_arguments,
         )
         if not started:
             self._accept_error(generation, "Die Vorschau konnte nicht gestartet werden.")
@@ -622,6 +698,8 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
         if not self._request_state.finish(generation):
             return
         self._calculate.configure(state="normal", text="Aktualisieren")
+        if hasattr(self, "_source_menu"):
+            self._source_menu.configure(state="normal")
         self._current_preview = preview
         self._selected_track_ids = {step.track_id for step in preview.steps}
         queue_adopt = getattr(self, "_queue_adopt", None)
@@ -658,6 +736,8 @@ class AutomaticSelectionPreviewDialog(ctk.CTkToplevel):  # type: ignore[misc]
             return
         self._clear_result()
         self._calculate.configure(state="normal", text="Erneut versuchen")
+        if hasattr(self, "_source_menu"):
+            self._source_menu.configure(state="normal")
         self._created.configure(text="Keine aktuelle Vorschau")
         self._status.configure(text=f"Vorschau fehlgeschlagen: {message}", text_color=theme.ERROR)
 

@@ -39,6 +39,9 @@ from party_player.track_policy import (
     TrackPolicyStatus,
 )
 from party_player.track_selection import TrackSelectionService
+from party_player.models import SavedQueueEntry
+from party_player.repositories.saved_queue_repository import SavedQueueRepository
+from party_player.settings_service import SettingsService
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,9 @@ class _System:
     session_id: int
 
 
-def _system(tmp_path: Path, *, track_count: int = 12) -> _System:
+def _system(
+    tmp_path: Path, *, track_count: int = 12, supply: tuple[int, ...] | None = None
+) -> _System:
     database = Database(tmp_path / "plan-e2e.db")
     migrate(database)
     media = tmp_path / "media"
@@ -74,6 +79,13 @@ def _system(tmp_path: Path, *, track_count: int = 12) -> _System:
         )
     party = PartyPlayerRepository(database)
     session_id = party.create_session("E6").session_id
+    settings = SettingsService(party)
+    if supply is not None:
+        saved = SavedQueueRepository(database).save(
+            "Automatikvorrat",
+            [SavedQueueEntry(track_id, index) for index, track_id in enumerate(supply, 1)],
+        )
+        settings.set_automatic_selection_playlist_id(saved.saved_queue_id)
     tracks = TrackRepository(database)
     plans = AutomaticSelectionPlanRepository(database, party)
     policy = PersistentTrackBlockService(TrackPolicyRepository(database))
@@ -83,10 +95,13 @@ def _system(tmp_path: Path, *, track_count: int = 12) -> _System:
         AutomaticSelectionHistory(database),
         recent_track_limit=0,
         randomizer=random.Random(671),
+        playlist_id_provider=settings.automatic_selection_playlist_id,
     )
     planning = AutomaticSelectionPlanningService(selection, rules, plans)
     availability = FileAvailabilityService(network_retry_attempts=0)
-    execution = AutomaticSelectionPlanExecutionService(plans, planning, tracks, rules, availability)
+    execution = AutomaticSelectionPlanExecutionService(
+        plans, planning, tracks, rules, availability, supply_validator=selection.supply_accepts
+    )
     recovery = AutomaticSelectionPlanRecoveryService(plans, planning, tracks, rules, availability)
     ui = AutomaticSelectionPlanUiService(plans, tracks, planning, recovery, selection)
     queue = QueueService(
@@ -446,3 +461,106 @@ def test_stale_digest_and_stale_preview_leave_no_partial_state(tmp_path: Path) -
         assert (
             connection.execute("SELECT COUNT(*) FROM automatic_selection_plans").fetchone()[0] == 0
         )
+
+
+def test_playlist_supply_limits_preview_and_successive_refills(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(6, 2, 4))
+    preview, _active = _adopt_and_activate(system, depth=3)
+    assert {step.track_id for step in preview.steps} == {2, 4, 6}
+    assert preview.supply_playlist_id is not None
+    system.queue.ensure_automatic_buffer(1)
+    first = _automatic_buffer(system)
+    assert len(first) == 1
+    system.queue.ensure_automatic_buffer(3)
+    assert {entry.track_id for entry in _automatic_buffer(system)} == {2, 4, 6}
+    # Once every supply title is queued, a larger target cannot pull catalog tracks.
+    system.queue.ensure_automatic_buffer(5)
+    assert len(_automatic_buffer(system)) == 3
+
+
+def test_playlist_deletion_blocks_unqueued_steps_and_new_preview(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4, 6))
+    _preview, active = _adopt_and_activate(system, depth=3)
+    system.queue.ensure_automatic_buffer(1)
+    existing = _automatic_buffer(system)
+    with system.database.connect() as connection:
+        connection.execute("DELETE FROM saved_queues")
+    result = system.queue.ensure_automatic_buffer(3)
+    assert result is not None
+    assert result.status is AutomaticSelectionPlanExecutionStatus.RECALCULATION_REQUIRED
+    assert result.reason_code == "AUTOMATIC_SUPPLY_CHANGED"
+    assert _automatic_buffer(system) == existing
+    assert system.queue.preview_automatic_selection(3).steps == ()
+    assert system.selection.supply_playlist_id() is not None
+    assert system.plans.get(active.plan.plan_id) is not None
+
+
+def test_changed_supply_rejects_old_preview_and_outside_plan_step(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4, 6))
+    preview, active = _adopt_and_activate(system, depth=3)
+    other = SavedQueueRepository(system.database).save("Anderer Vorrat", [SavedQueueEntry(9, 1)])
+    SettingsService(system.party).set_automatic_selection_playlist_id(other.saved_queue_id)
+    assert system.ui.adopt_preview(preview).code is PreviewAdoptionCode.STALE
+    result = system.execution.materialize_next_step(active.plan.plan_id, active.plan.revision)
+    assert result.reason_code == "AUTOMATIC_SUPPLY_CHANGED"
+    assert _automatic_buffer(system) == []
+    assert [step.track_id for step in system.queue.preview_automatic_selection(3).steps] == [9]
+
+
+def test_empty_playlist_does_not_refill_from_catalog_after_restart(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2,))
+    playlist_id = system.selection.supply_playlist_id()
+    with system.database.connect() as connection:
+        connection.execute("DELETE FROM saved_queue_entries")
+    restarted_settings = SettingsService(PartyPlayerRepository(system.database))
+    assert restarted_settings.automatic_selection_playlist_id() == playlist_id
+    result = system.queue.ensure_automatic_buffer(3)
+    assert result is not None
+    assert result.status is AutomaticSelectionPlanExecutionStatus.NO_SAFE_CANDIDATE
+    assert _automatic_buffer(system) == []
+
+
+def test_playlist_membership_change_makes_displayed_preview_stale(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4))
+    preview = system.queue.preview_automatic_selection(2)
+    with system.database.connect() as connection:
+        connection.execute("DELETE FROM saved_queue_entries WHERE track_id = 2")
+    assert system.ui.adopt_preview(preview).code is PreviewAdoptionCode.STALE
+
+
+def test_blocked_playlist_supply_does_not_relax_hard_rules_or_use_catalog(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4))
+    for track_id in (2, 4):
+        system.policy.set_policy(track_id, TrackPolicyStatus.BLOCKED, "test")
+    assert system.queue.preview_automatic_selection(3).steps == ()
+    result = system.queue.ensure_automatic_buffer(3)
+    assert result is not None
+    assert result.status is AutomaticSelectionPlanExecutionStatus.NO_SAFE_CANDIDATE
+    assert system.queue.entries() == []
+
+
+def test_manual_queue_outside_supply_keeps_its_priority(tmp_path: Path) -> None:
+    system = _system(tmp_path, supply=(2, 4))
+    manual = system.queue.add(9, QueueSource.MANUAL)
+    _adopt_and_activate(system, depth=2)
+    system.queue.ensure_automatic_buffer(2)
+    assert system.queue.entries()[0].queue_id == manual.queue_id
+    assert {entry.track_id for entry in _automatic_buffer(system)} == {2, 4}
+
+
+def test_playlist_snapshot_deduplicates_inside_supply_and_ignores_entry_order(
+    tmp_path: Path,
+) -> None:
+    system = _system(tmp_path, supply=(6, 4, 2, 4))
+    with system.database.connect() as connection:
+        connection.execute("UPDATE tracks SET title = 'Same', artist = 'Same' WHERE id IN (1, 2)")
+    candidates, _metadata = system.tracks.automatic_selection_snapshot(
+        playlist_id=system.selection.supply_playlist_id()
+    )
+    assert [track.id for track in candidates] == [2, 4, 6]
+    # The catalog's duplicate representative (1) is outside the playlist.
+    assert {step.track_id for step in system.queue.preview_automatic_selection(3).steps} == {
+        2,
+        4,
+        6,
+    }

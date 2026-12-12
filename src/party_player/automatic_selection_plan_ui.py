@@ -97,6 +97,7 @@ _REASONS = {
     "HARD_RULE_CHANGED": "Harte Auswahlregel hat sich geändert",
     "PREDECESSOR_CHANGED": "Vorgängertitel hat sich geändert",
     "CONFIGURATION_CHANGED": "Regelkonfiguration wurde geändert",
+    "AUTOMATIC_SUPPLY_CHANGED": "Titel gehört nicht mehr zum gewählten Automatikvorrat",
     "RECOVERY_INTERRUPTED_PLAYBACK": "Wiedergabe wurde beim Neustart unterbrochen",
     "INCONSISTENT_QUEUE_LINK": "Queue-Verknüpfung ist nicht mehr konsistent",
     "PLAN_DISCARDED": "Plan wurde verworfen",
@@ -238,6 +239,10 @@ class AutomaticSelectionPlanUiService:
                 or basis.previous_track_id != previous
                 or basis.history_fingerprint != fingerprint
                 or basis.rationale_schema_version != 3
+                or any(
+                    not self._automatic_selection.supply_accepts(step.track_id)
+                    for step in preview.steps
+                )
             ):
                 return PreviewAdoptionResult(PreviewAdoptionCode.STALE)
             if len(self._tracks.get_many([step.track_id for step in preview.steps])) != len(

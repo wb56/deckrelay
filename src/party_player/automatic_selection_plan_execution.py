@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Lock
+from collections.abc import Callable
 
 from party_player.automatic_selection_plan import (
     AutomaticSelectionPlanBundle,
@@ -67,9 +68,12 @@ class AutomaticSelectionPlanExecutionService:
         tracks: TrackRepository,
         rules: TrackSelectionService,
         file_availability: FileAvailabilityChecker,
+        *,
+        supply_validator: Callable[[int], bool] | None = None,
     ) -> None:
         self._plans = plans
         self._planning = planning
+        self._supply_validator = supply_validator
         self._tracks = tracks
         self._rules = rules
         self._file_availability = file_availability
@@ -250,6 +254,8 @@ class AutomaticSelectionPlanExecutionService:
             )
             if step is None:
                 return self._reconcile_completion(bundle)
+            if self._supply_validator is not None and not self._supply_validator(step.track_id):
+                return self._invalidate_and_pause(bundle, reason_code="AUTOMATIC_SUPPLY_CHANGED")
             track = self._tracks.get_active(step.track_id)
             synthetic = QueueEntry(
                 -step.position,

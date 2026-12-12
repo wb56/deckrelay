@@ -6,6 +6,42 @@ bestehenden harten Regeln, Relaxationsstufen, Soft-Scores, Quellenauflösung und
 `SelectionRationale`. Es existiert kein zweites Entscheidungs- oder
 Begründungsmodell.
 
+Die optionale `playlist_id_provider`-Quelle ist in den bestehenden Einstellungen als
+`automatic_selection_source` gespeichert (`catalog` oder `playlist:<id>`). Ohne
+Einstellung bleibt der Katalog der Standard. Ungültige gespeicherte Werte werden als
+gesperrter Vorrat (`-1`) behandelt, niemals als Katalog. Die stabile Playlist-ID wird
+weder aus der geöffneten Playlist noch aus Widgettexten oder Queue-Herkünften abgeleitet.
+Die Oberfläche lädt die Quellen und speichert die Wahl beim Berechnen über einen Worker.
+
+`TrackRepository.automatic_selection_snapshot(playlist_id=...)` begrenzt den sichtbaren
+Bestand vor der Titel-/Interpret-Deduplizierung auf die Playlist-Mitgliedschaft; die
+Playlist-Reihenfolge und Cue-Snapshots werden nicht übernommen. Vorschau, Planung und
+produktive Auswahl verwenden diesen gemeinsamen Ladepfad. Eine fehlende oder leere
+Playlist liefert keine Kandidaten, ohne Katalog- oder automatischen Notfall-Fallback.
+`select_emergency()` als ausdrücklicher Notfallpfad bleibt unabhängig davon.
+
+Die Playlist-ID geht in den Plan-Konfigurationsdigest ein. Der bisherige Digest für
+Katalogauswahl bleibt kompatibel. Entfernte Playlist-Mitglieder machen eine angezeigte
+Vorschau für die Planübernahme ungültig; noch nicht eingereihte Planschritte werden vor
+Materialisierung erneut auf Mitgliedschaft geprüft. Bei Abweichung wird der Plan mit
+`AUTOMATIC_SUPPLY_CHANGED` pausiert. Bereits materialisierte Queue-Einträge bleiben
+unverändert. Die bestehende Neustart-Recovery arbeitet mit derselben gespeicherten Quelle.
+
+### Prüfstand Playlist-Vorrat
+
+Die fachlichen Tests verwenden temporäre SQLite-Datenbanken und Testmedien. Native
+Dialog-Grenzprüfungen liefen zusätzlich mit simulierten Windows-Arbeitsflächen:
+
+| Zielauflösung / Skalierung | Simulierte Arbeitsfläche | Rahmen links/oben/rechts/unten | Ergebnis |
+| --- | --- | --- | --- |
+| 1366 × 768 / 125 % | 1366 × 720 | 8 / 31 / 8 / 8 | Quellenwahl und Hauptaktionen innerhalb des Dialogs |
+| 1920 × 1080 / 100 % | 1920 × 1040 | 8 / 31 / 8 / 8 | Quellenwahl und Hauptaktionen innerhalb des Dialogs |
+| 1920 × 1080 / 125 % | 1920 × 1032 | 8 / 31 / 8 / 8 | Quellenwahl und Hauptaktionen innerhalb des Dialogs |
+
+Dies ist keine reale Monitor-/DPI-Abnahme. Screenshot-Zugriff auf den Python-Testdialog
+wurde von der automatischen Computer-Use-Freigabeprüfung abgelehnt. Sichtprüfung,
+Tastaturbedienung und realer Monitorwechsel bleiben offen.
+
 Die Vorschau lädt den sichtbaren Kandidatenbestand einmal und den für
 Abspielzahlen sowie Recent-Track-Schutz benötigten Verlauf mit einer weiteren
 Abfrage. Danach simuliert sie Abspielzahl, Recent-Track-Liste sowie Titel- und

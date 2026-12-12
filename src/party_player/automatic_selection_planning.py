@@ -190,6 +190,7 @@ class AutomaticSelectionPlanningService:
                 settings.mood_continuity,
             )
         )
+        playlist_id = self._automatic_selection.supply_playlist_id()
         return {
             "configuration_version": PLANNING_CONFIGURATION_VERSION,
             "algorithm": {
@@ -198,6 +199,7 @@ class AutomaticSelectionPlanningService:
                 "ranking": "PRIMARY_PLAY_COUNT_THEN_SECONDARY_SCORE_THEN_STABLE_ID_THEN_RNG",
             },
             "hard_rules": self._rules.configuration_projection(),
+            **({"supply_playlist_id": playlist_id} if playlist_id is not None else {}),
             "automatic_recent_track": {
                 "rule_id": "selection.automatic_recent_track",
                 "rule_version": 1,

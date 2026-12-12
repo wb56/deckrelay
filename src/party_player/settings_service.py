@@ -50,6 +50,32 @@ class SettingsService:
     def set_automatic_deck_loading(self, enabled: bool) -> None:
         self._repository.set_setting("automatic_deck_loading", "true" if enabled else "false")
 
+    def automatic_selection_playlist_id(self) -> int | None:
+        """Return None for catalog, or a stable playlist ID; invalid values fail closed.
+
+        A missing/deleted playlist is deliberately not resolved to the catalog.
+        -1 denotes an invalid persisted selection and therefore an empty supply.
+        """
+        raw = self._repository.get_setting("automatic_selection_source")
+        if raw is None or raw == "catalog":
+            return None
+        try:
+            if not raw.startswith("playlist:"):
+                return -1
+            playlist_id = int(raw.removeprefix("playlist:"))
+            return playlist_id if playlist_id > 0 else -1
+        except ValueError:
+            return -1
+
+    def set_automatic_selection_playlist_id(self, playlist_id: int | None) -> None:
+        """Persist the supply independently of the browsed or queued playlist."""
+        if playlist_id is not None and (isinstance(playlist_id, bool) or playlist_id <= 0):
+            raise ValueError("Bitte eine gespeicherte Playlist als Automatikvorrat wählen")
+        self._repository.set_setting(
+            "automatic_selection_source",
+            "catalog" if playlist_id is None else f"playlist:{playlist_id}",
+        )
+
     def selection_catalog_filter(self) -> SelectionCatalogFilter:
         raw = self._repository.get_setting("selection_catalog_filter") or "{}"
         try:
