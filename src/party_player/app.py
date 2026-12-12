@@ -288,6 +288,7 @@ class PartyPlayerApplication:
             emergency_playlist=emergency_playlist,
             rule_settings=selection_rule_settings,
             catalog_filter_provider=settings.selection_catalog_filter,
+            playlist_id_provider=settings.automatic_selection_playlist_id,
         )
         saved_queue_repository = SavedQueueRepository(database)
         equalizer_resolver = EqualizerResolver(
@@ -320,6 +321,7 @@ class PartyPlayerApplication:
             tracks,
             track_selection,
             FileAvailabilityService(),
+            supply_validator=automatic_selection.supply_accepts,
         )
         automatic_plan_recovery = AutomaticSelectionPlanRecoveryService(
             automatic_plan_repository,

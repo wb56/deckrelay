@@ -6146,7 +6146,8 @@ class MainController:
                     AutomaticSelectionPlanExecutionStatus.NO_REMAINING_STEP,
                 }:
                     self._automatic_status_reason = (
-                        "Keine weiteren sicheren Kandidaten für den Mindestvorrat verfügbar"
+                        "Kein passender Titel im gewählten Automatikvorrat verfügbar; "
+                        "Quelle, Playlist und Filter unter Anpassen prüfen"
                     )
                 elif result is not None and result.status in {
                     AutomaticSelectionPlanExecutionStatus.RECALCULATION_REQUIRED,
@@ -6154,7 +6155,7 @@ class MainController:
                     AutomaticSelectionPlanExecutionStatus.PERSISTENCE_FAILED,
                 }:
                     self._automatic_status_reason = (
-                        "Nachfüllen blockiert; Automatikplan bitte anpassen"
+                        "Nachfüllen blockiert; Automatikvorrat und Plan unter Anpassen prüfen"
                     )
                 else:
                     self._automatic_status_reason = ""
@@ -6227,11 +6228,20 @@ class MainController:
         count: int,
         completed: Callable[[SelectionPreview], None],
         failed: Callable[[str], None],
+        *,
+        source: str | None = None,
     ) -> bool:
         """Calculate the existing state-neutral preview away from the Tk thread."""
 
         def worker() -> None:
             try:
+                if source is not None:
+                    if self._settings is None:
+                        raise ValueError("Automatikquelle kann nicht gespeichert werden")
+                    playlist_id = (
+                        None if source == "catalog" else int(source.removeprefix("playlist:"))
+                    )
+                    self._settings.set_automatic_selection_playlist_id(playlist_id)
                 preview = self._queue_service.preview_automatic_selection(count)
             except Exception:
                 self._logger.exception("Automatik-Vorschau konnte nicht berechnet werden")
@@ -6250,6 +6260,41 @@ class MainController:
             worker,
             "automatic-selection-preview",
             "automatic-selection-preview",
+        )
+
+    def request_automatic_selection_sources(
+        self,
+        completed: Callable[[list[tuple[int, str]], int | None], None],
+        failed: Callable[[str], None],
+    ) -> bool:
+        """Load stable supply IDs and persisted selection away from the GUI thread."""
+
+        def worker() -> None:
+            try:
+                playlists = (
+                    [(item.saved_queue_id, item.name) for item in self._saved_queues.list()]
+                    if self._saved_queues is not None
+                    else []
+                )
+                selected = (
+                    self._settings.automatic_selection_playlist_id()
+                    if self._settings is not None
+                    else None
+                )
+            except Exception:
+                if not self._closed:
+                    self._publish_gui_callback(
+                        lambda: failed("Automatikquellen konnten nicht geladen werden."),
+                        "automatic-selection-sources",
+                    )
+                return
+            if not self._closed:
+                self._publish_gui_callback(
+                    lambda: completed(playlists, selected), "automatic-selection-sources"
+                )
+
+        return self._start_worker(
+            worker, "automatic-selection-sources", "automatic-selection-sources"
         )
 
     def selection_catalog_filter(self) -> SelectionCatalogFilter:

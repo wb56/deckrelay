@@ -228,14 +228,45 @@ class TrackRepository:
             ).fetchall()
         return [Track(**dict(row)) for row in rows]
 
+    def playlist_contains(self, playlist_id: int, track_id: int) -> bool:
+        """Check current supply membership without loading the complete playlist."""
+        with self._database.connect() as connection:
+            return (
+                connection.execute(
+                    """SELECT 1 FROM saved_queue_entries supply
+                   JOIN saved_queues playlist ON playlist.id = supply.saved_queue_id
+                   WHERE playlist.id = ? AND supply.track_id = ? LIMIT 1""",
+                    (playlist_id, track_id),
+                ).fetchone()
+                is not None
+            )
+
     def automatic_selection_snapshot(
         self,
         previous_track_id: int | None = None,
+        *,
+        playlist_id: int | None = None,
     ) -> tuple[tuple[Track, ...], SelectionMetadataCatalogSnapshot]:
-        """Load candidates and optional predecessor metadata in at most two queries."""
+        """Load candidates and predecessor metadata, restricting before deduplication.
+
+        A playlist supplies candidates, never a playback order. Missing or empty
+        playlists yield no candidates, including when their ID is invalid.
+        """
         context_track_id = previous_track_id if previous_track_id is not None else -1
+        candidates_cte = _AUTOMATIC_CANDIDATES_CTE
+        parameters: tuple[int, ...] = (context_track_id, context_track_id)
+        if playlist_id is not None:
+            candidates_cte = candidates_cte.replace(
+                "FROM tracks WHERE catalog_visible = 1",
+                """FROM tracks WHERE catalog_visible = 1 AND id IN (
+                    SELECT supply.track_id FROM saved_queue_entries supply
+                    JOIN saved_queues playlist ON playlist.id = supply.saved_queue_id
+                    WHERE playlist.id = ?
+                )""",
+            )
+            parameters = (playlist_id, *parameters)
         selection_rows_cte = (
-            _AUTOMATIC_CANDIDATES_CTE
+            candidates_cte
             + """, selection_rows AS (
                 SELECT candidates.*, 1 AS is_candidate FROM candidates
                 UNION ALL
@@ -280,7 +311,7 @@ class TrackRepository:
                 LEFT JOIN track_metadata_field_state mood
                   ON mood.track_id=c.id AND mood.field_key='moods'
                 ORDER BY c.id""",
-                (context_track_id, context_track_id),
+                parameters,
             ).fetchall()
             if not rows:
                 return (), SelectionMetadataCatalogSnapshot(())
@@ -293,7 +324,7 @@ class TrackRepository:
                 LEFT JOIN metadata_terms term ON term.id=assignment.term_id
                   AND term.term_type IN ('ADDITIONAL_GENRE','MOOD')
                 ORDER BY c.id, term.term_type, term.normalized_key""",
-                (context_track_id, context_track_id),
+                parameters,
             ).fetchall()
 
         tracks = tuple(

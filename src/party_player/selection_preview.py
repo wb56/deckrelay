@@ -48,3 +48,5 @@ class SelectionPreview:
     schema_version: int = 2
     completion_rationale: SelectionRationale | None = None
     planning_basis: SelectionPreviewPlanningBasis | None = None
+    supply_playlist_id: int | None = None
+    unavailable_candidate_count: int = 0

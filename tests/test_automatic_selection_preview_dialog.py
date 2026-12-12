@@ -39,6 +39,7 @@ from party_player.ui.automatic_selection_preview_dialog import (
     preview_depth,
     preview_dialog_dimensions,
     selected_preview,
+    automatic_supply_options,
 )
 from party_player.ui.main_window import MainWindow
 
@@ -258,6 +259,51 @@ def test_large_and_compact_geometries_are_explicit() -> None:
     assert preview_dialog_dimensions(True) == ((760, 650), (500, 430))
 
 
+def test_supply_options_keep_missing_selection_and_disambiguate_playlist_names() -> None:
+    options, active = automatic_supply_options([(1, "Party"), (2, "Party")], 2)
+    assert options[active] == "playlist:2"
+    assert len(options) == 3
+    options, active = automatic_supply_options([], 2)
+    assert "fehlt" in active
+    assert options[active] is None
+    assert options["Gesamter Katalog"] == "catalog"
+
+
+def test_no_candidate_in_playlist_supply_is_explained_without_catalog_fallback() -> None:
+    preview = replace(
+        _preview(completion=SelectionPreviewCompletion.NO_SAFE_CANDIDATE),
+        supply_playlist_id=42,
+    )
+    text = preview_completion_text(preview)
+    assert "Playlist-Vorrat" in text
+    assert "leer oder gelöscht" not in text
+    assert "Kein Rückfall" in text
+
+
+def test_playlist_shortfall_shows_reservations_and_known_exclusion() -> None:
+    from party_player.selection_decision import ExclusionReasonSummary
+
+    source = _preview(completion=SelectionPreviewCompletion.NO_SAFE_CANDIDATE)
+    preview = replace(
+        source,
+        supply_playlist_id=1,
+        unavailable_candidate_count=2,
+        completion_rationale=replace(
+            source.steps[0].rationale,
+            excluded_candidate_count=1,
+            exclusion_summary=(ExclusionReasonSummary("SUITABILITY_APPROVAL_REQUIRED", 1),),
+        ),
+    )
+    text = preview_completion_text(preview)
+    assert "2 Titel sind bereits" in text
+    assert "auch nach Entfernen" in text
+    assert "nicht für die automatische Auswahl freigegeben" in text
+    assert "leer oder gelöscht" not in text
+    detail = present_preview_step(preview.steps[0], preview.supply_playlist_id).detail
+    assert "Playlist-Vorrat (#1)" in detail
+    assert "Automatische Katalogauswahl" not in detail
+
+
 def test_request_state_blocks_duplicates_stale_results_and_close_callbacks() -> None:
     state = PreviewRequestState()
     first = state.begin()
@@ -351,7 +397,7 @@ def test_no_safe_candidate_replaces_initial_empty_preview_text() -> None:
 
     AutomaticSelectionPreviewDialog._accept_preview(cast(Any, dialog), generation, empty)
 
-    assert dialog._detail_text.values["text"] == "Keine geeigneten Titel gefunden."
+    assert "verbleibende Vorrat" in dialog._detail_text.values["text"]
 
 
 def test_no_safe_candidate_presents_bounded_reason_summary() -> None:
@@ -465,9 +511,15 @@ def test_main_window_opens_one_preview_dialog_from_existing_menu_path(monkeypatc
     assert created == [(window, window._controller)]
 
 
-def test_controller_uses_worker_and_only_state_neutral_preview_boundary() -> None:
+@pytest.mark.parametrize("source", [None, "catalog", "playlist:42"])
+def test_controller_uses_worker_and_only_state_neutral_preview_boundary(source: str | None) -> None:
     main_thread_id = get_ident()
     preview = _preview()
+    writes: list[tuple[int | None, int]] = []
+
+    class Settings:
+        def set_automatic_selection_playlist_id(self, playlist_id: int | None) -> None:
+            writes.append((playlist_id, get_ident()))
 
     class Queue:
         def __init__(self) -> None:
@@ -480,6 +532,7 @@ def test_controller_uses_worker_and_only_state_neutral_preview_boundary() -> Non
     class ControllerDouble:
         def __init__(self) -> None:
             self._queue_service = Queue()
+            self._settings = Settings()
             self._closed = False
             self.callbacks: list[Any] = []
             self.worker: Thread | None = None
@@ -496,12 +549,17 @@ def test_controller_uses_worker_and_only_state_neutral_preview_boundary() -> Non
     completed: list[SelectionPreview] = []
 
     assert MainController.request_automatic_selection_preview(
-        cast(Any, controller), 5, completed.append, pytest.fail
+        cast(Any, controller), 5, completed.append, pytest.fail, source=source
     )
     assert controller.worker is not None
     controller.worker.join()
     assert controller._queue_service.calls[0][0] == 5
     assert controller._queue_service.calls[0][1] != main_thread_id
+    assert writes == (
+        []
+        if source is None
+        else [(None if source == "catalog" else 42, controller._queue_service.calls[0][1])]
+    )
     assert completed == []
     controller.callbacks[0]()
     assert completed == [preview]
