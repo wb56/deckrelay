@@ -2064,6 +2064,30 @@ class MainController:
             executor=self._track_editor_executor,
         )
 
+    def submit_playlist_cue_save(
+        self,
+        save: Callable[[], object],
+        completed: Callable[[object], None],
+        failed: Callable[[Exception], None],
+    ) -> bool:
+        """Use the restore-aware persistence worker and dispatch completion to Tk."""
+
+        def worker() -> None:
+            try:
+                result = save()
+            except Exception as exc:
+
+                def publish_failure(error: Exception = exc) -> None:
+                    failed(error)
+
+                self._publish_gui_callback(publish_failure, "playlist_cue_save")
+                return
+            self._publish_gui_callback(lambda: completed(result), "playlist_cue_save")
+
+        return self._start_worker(
+            worker, "playlist-cue-save", "playlist_cue_save", executor=self._persistence_executor
+        )
+
     def select_queue_entry(self, queue_id: int | None) -> None:
         """Publish targeted deselection/selection events without changing queue data."""
         if queue_id is not None and not any(

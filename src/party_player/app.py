@@ -23,6 +23,7 @@ from party_player.controllers.main_controller import MainController
 from party_player.controllers.cue_point_controller import CuePointController
 from party_player.controllers.loudness_controller import LoudnessController
 from party_player.controllers.overlay_controller import OverlayController
+from party_player.controllers.playlist_cue_controller import PlaylistCueController
 from party_player.controllers.selection_rule_settings_controller import (
     SelectionRuleSettingsController,
 )
@@ -545,6 +546,7 @@ class PartyPlayerApplication:
             recovery=audio_recovery,
         )
         window.set_fullscreen(settings.fullscreen_on_start())
+        saved_queue_service = SavedQueueService(saved_queue_repository, queue_service, cue_points)
         controller = MainController(
             window,
             library_service,
@@ -559,7 +561,7 @@ class PartyPlayerApplication:
                 played_seconds_threshold=settings.played_seconds_threshold(),
             ),
             settings,
-            SavedQueueService(saved_queue_repository, queue_service, cue_points),
+            saved_queue_service,
             session=session,
             session_service=session_service,
             cue_points=cue_points,
@@ -759,6 +761,15 @@ class PartyPlayerApplication:
         )
         cue_controller.warm_persistence_worker()
         window.bind_cue_controller(cue_controller)
+        playlist_cue_controller = PlaylistCueController(
+            saved_queue_service,
+            cue_points,
+            lambda: audio_backend_factory.create_auxiliary_backend("playlist-cue-preview"),
+            lambda: any(deck.backend.is_playing() for deck in (deck_a, deck_b))
+            or overlay_controller.is_active()
+            or cue_controller.active_preview_count > 0,
+        )
+        window.bind_playlist_cue_controller(playlist_cue_controller)
         loudness_controller = LoudnessController(
             loudness,
             library_service,
@@ -1005,6 +1016,7 @@ class PartyPlayerApplication:
             # Network/FFmpeg analysis cancellation is cooperative.  Normal app
             # shutdown must not keep the closed GUI alive while workers return.
             cue_controller.close(wait=False)
+            playlist_cue_controller.close()
             loudness_controller.close(wait=False)
             emergency_persistence.close()
             emergency_history.close()

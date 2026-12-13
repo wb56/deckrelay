@@ -74,6 +74,18 @@ The authoritative split between completed work, remaining 2.0 development, defer
 * **Cue points and track-specific settings**
   Store playback positions and other settings for individual tracks without changing the original audio files.
 
+  In the playlist view, choose **Cues …** beside a title to edit that playlist
+  occurrence's Cue In, Cue Out and fade duration. Empty fields inherit catalog values.
+  Use Play/Pause, Stop and the position slider to audition your unsaved edits; the time
+  display and **Position als Cue In/Out** buttons support precise positioning, followed
+  by numeric correction in seconds. Audition uses the configured audio output and is
+  allowed only while no deck or overlay playback is active. Starting playback ends
+  the audition and displays a notice; the preview never controls either deck.
+  **Speichern** changes only this playlist occurrence. **Abbrechen**, Escape or closing
+  the editor discards edits. Catalog values, other playlists and the live queue stay
+  unchanged. Existing queued copies retain their previous cues; load the playlist again
+  to use the saved values. A concurrent change requires reopening the editor.
+
 * **Volume and loudness control**
   Track-specific gain, loudness analysis, and clipping protection help produce more consistent playback levels.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import isfinite
 from random import shuffle
 from typing import TYPE_CHECKING
@@ -78,6 +79,42 @@ class SavedQueueService:
             )
             self.validate_snapshot(entries[-1], self._queue.track(entry.track_id))
         return self._repository.save(name, entries)
+
+    def cue_entry(self, saved_queue_id: int, entry_id: int) -> tuple[SavedQueueEntry, Track]:
+        """Read an exact playlist occurrence and its catalog track without changing the queue."""
+        saved = self.get(saved_queue_id)
+        entry = next((e for e in saved.entries if e.saved_queue_entry_id == entry_id), None)
+        if entry is None:
+            raise ValueError("Playlist-Eintrag nicht gefunden. Bitte erneut öffnen.")
+        track = self._queue.track(entry.track_id)
+        if track is None:
+            raise ValueError("Titel nicht gefunden")
+        return entry, track
+
+    def save_entry_cues(
+        self,
+        saved_queue_id: int,
+        original: SavedQueueEntry,
+        cue_in: float | None,
+        cue_out: float | None,
+        fade_duration: float | None,
+    ) -> SavedQueueEntry:
+        """Persist only this playlist occurrence; leave title and active queue untouched."""
+        _entry, track = self.cue_entry(saved_queue_id, original.saved_queue_entry_id or -1)
+        updated = replace(
+            original,
+            cue_in=cue_in,
+            cue_out=cue_out,
+            fade_duration=fade_duration,
+            cue_source=(
+                "snapshot"
+                if any(value is not None for value in (cue_in, cue_out, fade_duration))
+                else "inherited"
+            ),
+        )
+        self.validate_snapshot(updated, track)
+        self._repository.update_entry_cues(saved_queue_id, original, updated)
+        return updated
 
     def load(
         self,
