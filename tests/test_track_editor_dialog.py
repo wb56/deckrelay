@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
+import pytest
 from pytest import MonkeyPatch
 
 from party_player.ui import dialogs
@@ -12,6 +14,86 @@ from party_player.metadata_analysis_service import TempoAnalysisView
 from party_player.metadata_analysis_profiles import MetadataAnalysisProfile
 from party_player.analysis import AudioFileInfo
 from party_player.track_suitability import TrackSuitabilityStatus
+
+
+def _queue_cue_dialog(values: tuple[str, str, str]) -> SimpleNamespace:
+    fields = [SimpleNamespace(get=lambda value=value: value) for value in values]
+    return SimpleNamespace(
+        _controller=Mock(),
+        _queue_id=42,
+        _cue_in=fields[0],
+        _cue_out=fields[1],
+        _fade=fields[2],
+        _error=_Label(),
+        _show_effective=Mock(),
+        _replace_fields=Mock(),
+        destroy=Mock(),
+    )
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (("1.25", "110.5", "6.75"), (1.25, 110.5, 6.75)),
+        (("1,25", "110,5", "6,75"), (1.25, 110.5, 6.75)),
+        (("", " ", ""), (None, None, None)),
+        (("", "110,5", "6"), (None, 110.5, 6.0)),
+    ],
+)
+def test_queue_cue_dialog_save_parses_optional_seconds(
+    values: tuple[str, str, str], expected: tuple[float | None, float | None, float | None]
+) -> None:
+    dialog = _queue_cue_dialog(values)
+
+    dialogs.QueueCueDialog._save(cast(Any, dialog))
+
+    dialog._controller.save_queue_cues.assert_called_once_with(42, *expected)
+    dialog._show_effective.assert_called_once_with(dialog._controller.save_queue_cues.return_value)
+    dialog.destroy.assert_called_once()
+    assert dialog._error.text == ""
+
+
+@pytest.mark.parametrize("field,label", [(0, "Cue In"), (1, "Cue Out"), (2, "Überblenddauer")])
+def test_queue_cue_dialog_invalid_text_stays_open_without_saving(field: int, label: str) -> None:
+    values = ["1", "110", "6"]
+    values[field] = "ungueltig"
+    dialog = _queue_cue_dialog((values[0], values[1], values[2]))
+
+    dialogs.QueueCueDialog._save(cast(Any, dialog))
+
+    dialog._controller.save_queue_cues.assert_not_called()
+    dialog._show_effective.assert_not_called()
+    dialog.destroy.assert_not_called()
+    assert label in dialog._error.text and "gültige Zahl" in dialog._error.text
+
+
+def test_queue_cue_dialog_preserves_controller_validation_error() -> None:
+    dialog = _queue_cue_dialog(("20", "10", "6"))
+    dialog._controller.save_queue_cues.side_effect = ValueError("Cue Out muss nach Cue In liegen")
+
+    dialogs.QueueCueDialog._save(cast(Any, dialog))
+
+    dialog._controller.save_queue_cues.assert_called_once_with(42, 20.0, 10.0, 6.0)
+    assert dialog._error.text == "Cue Out muss nach Cue In liegen"
+    dialog.destroy.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "action,command",
+    [
+        ("_adopt_title_values", "adopt_title_cues_for_queue"),
+        ("_reset_queue_values", "reset_queue_cues"),
+    ],
+)
+def test_queue_cue_dialog_separate_actions_do_not_parse_fields(action: str, command: str) -> None:
+    dialog = _queue_cue_dialog(("ungueltig", "ungueltig", "ungueltig"))
+
+    getattr(dialogs.QueueCueDialog, action)(dialog)
+
+    method = getattr(dialog._controller, command)
+    method.assert_called_once_with(42)
+    dialog._replace_fields.assert_called_once_with(method.return_value)
+    dialog._controller.save_queue_cues.assert_not_called()
 
 
 class _Controller:
