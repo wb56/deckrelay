@@ -2,11 +2,14 @@
 
 from types import SimpleNamespace
 from collections.abc import Callable
+import os
+from pathlib import Path
+import subprocess
+import sys
 from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
-from pytest import MonkeyPatch
 
 from party_player.audio.cue_preview import CuePreviewState, PreviewBounds
 from party_player.controllers.playlist_cue_controller import PlaylistCueDraft
@@ -153,9 +156,33 @@ def test_late_load_result_after_cancel_is_ignored() -> None:
     "width,height,scale", [(1366, 768, 1.25), (1920, 1080, 1.0), (1920, 1080, 1.25)]
 )
 def test_dialog_primary_actions_fit_simulated_display_matrix(
-    width: int, height: int, scale: float, monkeypatch: MonkeyPatch
+    width: int, height: int, scale: float, tmp_path: Path
 ) -> None:
     """Render real widgets in simulated work areas; this is not physical DPI acceptance."""
+    # Keep native Tk finalizers out of the parent process's later audio worker threads.
+    project = Path(__file__).resolve().parents[1]
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join((str(project / "src"), str(project)))
+    environment["TEMP"] = environment["TMP"] = str(tmp_path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from tests.test_playlist_cue_dialog import assert_rendered_layout; "
+            f"assert_rendered_layout({width}, {height}, {scale})",
+        ],
+        cwd=project,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def assert_rendered_layout(width: int, height: int, scale: float) -> None:
+    """Run only in the isolated native-Tk child process."""
     import customtkinter as ctk
 
     from party_player.ui import playlist_cue_dialog
@@ -176,7 +203,7 @@ def test_dialog_primary_actions_fit_simulated_display_matrix(
         )
         dialog.geometry(f"{resolved.width}x{resolved.height}+0+0")
 
-    monkeypatch.setattr(playlist_cue_dialog, "apply_responsive_dialog_geometry", apply_geometry)
+    playlist_cue_dialog.apply_responsive_dialog_geometry = apply_geometry
     root = ctk.CTk()
     root.withdraw()
     root.attributes("-alpha", 0.0)
