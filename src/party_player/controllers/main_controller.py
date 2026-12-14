@@ -2320,8 +2320,26 @@ class MainController:
             return
         self._load_track(track, self._deck(deck_id))
 
-    def add_playlist_track_to_queue(self, track_id: int) -> None:
-        self.add_catalog_track_to_queue(track_id)
+    def add_playlist_track_to_queue(self, track_id: int, playlist_id: int, entry_id: int) -> None:
+        """Append the latest saved occurrence cues without changing existing queue entries."""
+        if self._saved_queues is None:
+            return
+        try:
+            entry, track = self._saved_queues.cue_entry(playlist_id, entry_id)
+            if entry.track_id != track_id:
+                raise ValueError("Playlist-Eintrag wurde geändert. Bitte erneut öffnen.")
+            self._saved_queues.validate_snapshot(entry, track)
+            self._queue_service.add(
+                track_id,
+                cue_in_override=entry.cue_in,
+                cue_out_override=entry.cue_out,
+                fade_duration_override=entry.fade_duration,
+                cue_override_source=entry.cue_source,
+            )
+            self._refresh_queue()
+            self._auto_load()
+        except Exception as exc:
+            self._handle_error("Queue konnte nicht geändert werden", exc)
 
     def mark_queue_track_played(self, queue_id: int) -> None:
         self._queue.mark_played(queue_id)

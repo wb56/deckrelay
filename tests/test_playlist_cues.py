@@ -20,6 +20,7 @@ from party_player.repositories.track_repository import TrackRepository
 from party_player.repository import PartyPlayerRepository
 from party_player.saved_queue_service import SavedQueueService
 from tests.main_controller_test_support import build_controller
+from party_player.enums import PlayerMode, DeckState
 
 
 Editor = tuple[
@@ -31,6 +32,42 @@ Editor = tuple[
     CuePointService,
     SavedQueue,
 ]
+
+
+@pytest.mark.parametrize("mode", [PlayerMode.SEMI_AUTOMATIC, PlayerMode.AUTOMATIC])
+def test_add_playlist_occurrence_copies_latest_cues_and_plays_without_rewriting_queue(
+    tmp_path: Path,
+    mode: PlayerMode,
+) -> None:
+    controller, view = build_controller(tmp_path)
+    try:
+        controller.automatic_deck_loading = False
+        service = controller._saved_queues
+        assert service is not None
+        saved = service._repository.save("Cues", [SavedQueueEntry(1, 1, 10, 90, 4, "snapshot")])
+        entry = saved.entries[0]
+        assert entry.saved_queue_entry_id is not None
+        controller._queue_service.allow_duplicates = True
+        old = controller._queue_service.add(1, cue_in_override=2, cue_out_override=100)
+        service.save_entry_cues(saved.saved_queue_id, entry, 15, 85, 3)
+        controller.add_playlist_track_to_queue(1, saved.saved_queue_id, entry.saved_queue_entry_id)
+        added = controller._queue_service.entries()[-1]
+        assert (added.cue_in_override, added.cue_out_override, added.fade_duration_override) == (
+            15,
+            85,
+            3,
+        )
+        assert controller._queue_service.entry(old.queue_id) == old
+        controller._queue_service.remove(old.queue_id)
+        controller._refresh_queue()
+        controller.set_player_mode(mode)
+        assert controller.deck_a.model.cue_in == 15
+        assert controller.deck_a.model.cue_out == 85
+        expected = DeckState.PLAYING if mode is PlayerMode.AUTOMATIC else DeckState.LOADED
+        assert controller.deck_a.model.state is expected
+        assert not view.errors
+    finally:
+        controller.close()
 
 
 @pytest.fixture

@@ -13,3 +13,15 @@ und ID lösen Gleichstände deterministisch auf, auch nach einem Neustart.
 
 Beim Kopieren einer offenen Queue in eine neue Session wird genau dieselbe
 Reihenfolge verwendet und in zusammenhängende neue Positionen überführt.
+
+„+ Queue“ in der Playlistansicht liest die gespeicherten Cues des konkreten
+Playlist-Eintrags zum Zeitpunkt des Hinzufügens. Die Werte werden nur in den neuen
+Queue-Eintrag kopiert; vorhandene Queue-Einträge, andere Playlists und Katalogwerte
+bleiben unverändert. Spätere Änderungen an Playlist-Cues wirken erst beim erneuten
+Hinzufügen. Die bestehende Duplikatregel bleibt gültig.
+
+Der Playlist-Cue-Dialog gehört zur geöffneten Playlistansicht. Während Konstruktion
+und Bearbeitung bleibt nur ein Cue-Dialog offen; Speichern und Abbrechen stehen
+außerhalb des scrollbar gehaltenen Formulars. Halbautomatik lädt Queue-Titel, startet sie
+aber nicht selbstständig. Automatisches Starten erfordert eine laufende Automatik;
+„+ Queue“ setzt eine manuell pausierte oder gestoppte Automatik nicht zurück.

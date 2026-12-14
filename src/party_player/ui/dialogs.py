@@ -1907,9 +1907,9 @@ class QueueCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         try:
             state = self._controller.save_queue_cues(
                 self._queue_id,
-                CuePointDialog._number(self._cue_in),
-                CuePointDialog._number(self._cue_out),
-                CuePointDialog._number(self._fade),
+                TrackEditorController.parse_optional_seconds(self._cue_in.get(), "Cue In"),
+                TrackEditorController.parse_optional_seconds(self._cue_out.get(), "Cue Out"),
+                TrackEditorController.parse_optional_seconds(self._fade.get(), "Überblenddauer"),
             )
         except ValueError as exc:
             self._error.configure(text=str(exc))

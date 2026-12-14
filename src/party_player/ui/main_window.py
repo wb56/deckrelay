@@ -451,6 +451,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         self._cue_controller: CuePointController | None = None
         self._playlist_cue_controller: PlaylistCueController | None = None
         self._playlist_cue_dialog: PlaylistCueDialog | None = None
+        self._playlist_cue_opening = False
         self._loudness_controller: LoudnessController | None = None
         self._metadata_analysis: MetadataAnalysisService | None = None
         self._queue_tooltips: list[Tooltip] = []
@@ -5569,7 +5570,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                         ),
                         (
                             "+ Queue",
-                            lambda item=track: self._add_playlist_track(item.id),
+                            lambda item=entry: self._add_playlist_track(
+                                item.track_id, playlist.saved_queue_id, item.saved_queue_entry_id
+                            ),
                         ),
                         (
                             "Tempo…",
@@ -5580,7 +5583,7 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                         (
                             "Cues …",
                             lambda item=entry: self._edit_playlist_cues(
-                                playlist.saved_queue_id, item.saved_queue_entry_id
+                                playlist.saved_queue_id, item.saved_queue_entry_id, parent=dialog
                             ),
                         ),
                     ),
@@ -5599,22 +5602,30 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         """Attach the playlist-scoped editor without exposing an audio backend to UI."""
         self._playlist_cue_controller = controller
 
-    def _edit_playlist_cues(self, playlist_id: int, entry_id: int | None) -> None:
+    def _edit_playlist_cues(
+        self, playlist_id: int, entry_id: int | None, *, parent: Any | None = None
+    ) -> None:
         if self._playlist_cue_controller is None or self._controller is None or entry_id is None:
+            return
+        if self._playlist_cue_opening:
             return
         current = self._playlist_cue_dialog
         if current is not None and current.winfo_exists():
             current.lift()
             current.focus_set()
             return
-        self._playlist_cue_dialog = PlaylistCueDialog(
-            self,
-            self._playlist_cue_controller,
-            playlist_id,
-            entry_id,
-            self._controller.load_track_editor_view_model,
-            self._controller.submit_playlist_cue_save,
-        )
+        self._playlist_cue_opening = True
+        try:
+            self._playlist_cue_dialog = PlaylistCueDialog(
+                parent if parent is not None else self,
+                self._playlist_cue_controller,
+                playlist_id,
+                entry_id,
+                self._controller.load_track_editor_view_model,
+                self._controller.submit_playlist_cue_save,
+            )
+        finally:
+            self._playlist_cue_opening = False
 
     def _edit_saved_queue_tempo(self, entry_id: int | None) -> None:
         if entry_id is None or self._metadata_analysis is None or self._controller is None:
@@ -6583,9 +6594,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         if self._controller is not None:
             self._controller.load_playlist_track(track_id, deck_id)
 
-    def _add_playlist_track(self, track_id: int) -> None:
-        if self._controller is not None:
-            self._controller.add_playlist_track_to_queue(track_id)
+    def _add_playlist_track(self, track_id: int, playlist_id: int, entry_id: int | None) -> None:
+        if self._controller is not None and entry_id is not None:
+            self._controller.add_playlist_track_to_queue(track_id, playlist_id, entry_id)
 
     def _crossfade(self, value: float) -> None:
         if self._controller is not None:

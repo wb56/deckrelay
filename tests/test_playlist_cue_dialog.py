@@ -15,6 +15,8 @@ from party_player.audio.cue_preview import CuePreviewState, PreviewBounds
 from party_player.controllers.playlist_cue_controller import PlaylistCueDraft
 from party_player.models import SavedQueueEntry, Track
 from party_player.ui.playlist_cue_dialog import PlaylistCueDialog
+from party_player.ui.main_window import MainWindow
+from party_player.ui import main_window
 from party_player.window_geometry import (
     DisplaySnapshot,
     MonitorGeometry,
@@ -43,6 +45,42 @@ class Field:
         self.options.update(options)
 
 
+def test_playlist_cue_creation_is_reserved_before_reentrant_tk_events(monkeypatch: Any) -> None:
+    view = SimpleNamespace(
+        _playlist_cue_controller=Mock(),
+        _controller=Mock(),
+        _playlist_cue_dialog=None,
+        _playlist_cue_opening=False,
+    )
+    created = []
+
+    def create(*args: object) -> Mock:
+        created.append(args)
+        if len(created) == 1:
+            MainWindow._edit_playlist_cues(view, 1, 2)
+        return Mock()
+
+    monkeypatch.setattr(main_window, "PlaylistCueDialog", create)
+    MainWindow._edit_playlist_cues(view, 1, 2)
+    assert len(created) == 1
+
+
+def test_playlist_cue_uses_playlist_as_parent_and_reuses_open_dialog(monkeypatch: Any) -> None:
+    view = SimpleNamespace(
+        _playlist_cue_controller=Mock(),
+        _controller=Mock(),
+        _playlist_cue_dialog=None,
+        _playlist_cue_opening=False,
+    )
+    create = Mock()
+    monkeypatch.setattr(main_window, "PlaylistCueDialog", create)
+    parent = Mock()
+    MainWindow._edit_playlist_cues(view, 1, 2, parent=parent)
+    assert create.call_args.args[0] is parent
+    MainWindow._edit_playlist_cues(view, 1, 2, parent=parent)
+    create.assert_called_once()
+
+
 def dialog_double() -> Any:
     draft = PlaylistCueDraft(
         1,
@@ -64,6 +102,7 @@ def dialog_double() -> Any:
         _cancel=Field(),
         _play=Field(),
         _poll_after="poll-id",
+        _present_after=None,
         after_cancel=Mock(),
         destroy=Mock(),
         grab_current=lambda: None,
@@ -228,6 +267,7 @@ def assert_rendered_layout(width: int, height: int, scale: float) -> None:
         root.update()
         dialog.update_idletasks()
         for button in (dialog._cancel, dialog._save_button):
+            assert button.winfo_ismapped()
             assert button.winfo_y() >= 0
             assert button.winfo_width() >= 100
             assert button.winfo_rootx() >= dialog.winfo_rootx()
@@ -246,6 +286,16 @@ def assert_rendered_layout(width: int, height: int, scale: float) -> None:
                 <= dialog.winfo_rootx() + dialog.winfo_width()
             )
         assert dialog.winfo_height() <= work_area.height
+        assert dialog.grab_current() is dialog
+        # The footer keeps its requested height when the form becomes scrollable.
+        dialog.geometry("450x380")
+        root.update()
+        for button in (dialog._cancel, dialog._save_button):
+            assert button.winfo_ismapped()
+            assert (
+                button.winfo_rooty() + button.winfo_height()
+                <= dialog.winfo_rooty() + dialog.winfo_height()
+            )
     finally:
         if dialog is not None:
             dialog._close()
