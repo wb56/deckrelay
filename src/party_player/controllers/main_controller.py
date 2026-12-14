@@ -2320,11 +2320,18 @@ class MainController:
             return
         self._load_track(track, self._deck(deck_id))
 
-    def add_playlist_track_to_queue(self, track_id: int, playlist_id: int, entry_id: int) -> None:
-        """Append the latest saved occurrence cues without changing existing queue entries."""
+    def add_playlist_track_to_queue(
+        self, track_id: int, playlist_id: int | None = None, entry_id: int | None = None
+    ) -> None:
+        """Append occurrence cues; legacy track-only callers keep catalog inheritance."""
+        if playlist_id is None and entry_id is None:
+            self.add_catalog_track_to_queue(track_id)
+            return
         if self._saved_queues is None:
             return
         try:
+            if playlist_id is None or entry_id is None:
+                raise ValueError("Playlist-Eintrag nicht gefunden. Bitte erneut öffnen.")
             entry, track = self._saved_queues.cue_entry(playlist_id, entry_id)
             if entry.track_id != track_id:
                 raise ValueError("Playlist-Eintrag wurde geändert. Bitte erneut öffnen.")
