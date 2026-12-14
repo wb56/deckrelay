@@ -25,3 +25,12 @@ und Bearbeitung bleibt nur ein Cue-Dialog offen; Speichern und Abbrechen stehen
 außerhalb des scrollbar gehaltenen Formulars. Halbautomatik lädt Queue-Titel, startet sie
 aber nicht selbstständig. Automatisches Starten erfordert eine laufende Automatik;
 „+ Queue“ setzt eine manuell pausierte oder gestoppte Automatik nicht zurück.
+
+Unter Windows bleibt der Cue-Dialog während der Konstruktion im normalen
+CustomTkinter-Fensterzustand und wird nach dem Formularaufbau direkt präsentiert.
+Ein zusätzliches `withdraw()` mit verzögertem Anzeigen würde mit der durch
+`resizable()` geplanten Titelleistenaktualisierung kollidieren: Diese kann den
+gespeicherten Zustand `withdrawn` nach dem Anzeigen wiederherstellen. Der native
+Windows-Regressionstest öffnet über den unveränderten Playlistknopf, wartet die
+verzögerten Callbacks ab und prüft Sichtbarkeit, Stapelreihenfolge, Schließen und
+erneutes Öffnen. Geometrie und Fensteranzeige werden dabei nicht ersetzt.

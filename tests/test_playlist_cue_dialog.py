@@ -13,7 +13,7 @@ import pytest
 
 from party_player.audio.cue_preview import CuePreviewState, PreviewBounds
 from party_player.controllers.playlist_cue_controller import PlaylistCueDraft
-from party_player.models import SavedQueueEntry, Track
+from party_player.models import SavedQueue, SavedQueueEntry, Track
 from party_player.ui.playlist_cue_dialog import PlaylistCueDialog
 from party_player.ui.main_window import MainWindow
 from party_player.ui import main_window
@@ -102,7 +102,6 @@ def dialog_double() -> Any:
         _cancel=Field(),
         _play=Field(),
         _poll_after="poll-id",
-        _present_after=None,
         after_cancel=Mock(),
         destroy=Mock(),
         grab_current=lambda: None,
@@ -302,3 +301,123 @@ def assert_rendered_layout(width: int, height: int, scale: float) -> None:
         root.destroy()
         ctk.set_widget_scaling(1.0)
         ctk.set_window_scaling(1.0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native Windows titlebar callbacks")
+def test_native_playlist_opening_survives_delayed_titlebar_callbacks(tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join((str(project / "src"), str(project)))
+    environment["TEMP"] = environment["TMP"] = str(tmp_path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from tests.test_playlist_cue_dialog import assert_native_playlist_opening; assert_native_playlist_opening()",
+        ],
+        cwd=project,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def create_native_playlist_view() -> tuple[Any, Any, Any]:
+    """Use the production playlist, button callback, geometry and cue dialog on Windows.
+
+    Only the data/audio boundary is replaced; no window method is patched and no
+    caller maps, raises or repairs the cue window on its behalf.
+    """
+    import customtkinter as ctk
+
+    root = MainWindow()
+    root.title("DeckRelay – native Playlist-Cue-Prüfung")
+    double = dialog_double()
+
+    def submit(_task: Any, completed: Any, _failed: Any) -> bool:
+        root.after(25, lambda: completed(double._draft))
+        return True
+
+    root._controller = Mock()
+    root._controller.load_track_editor_view_model.side_effect = submit
+    root._controller.submit_playlist_cue_save.side_effect = (
+        lambda _task, completed, _failed: root.after(25, lambda: completed(None)) or True
+    )
+    root.bind_playlist_cue_controller(double._controller)
+    root.show_playlist(
+        SavedQueue(1, "Native Fensterprüfung", (double._draft.original,)), [double._draft.track]
+    )
+    playlist = next(child for child in root.winfo_children() if isinstance(child, ctk.CTkToplevel))
+
+    def descendants(widget: Any) -> Any:
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    button = next(
+        widget
+        for widget in descendants(playlist)
+        if isinstance(widget, ctk.CTkButton) and widget.cget("text") == "Cues …"
+    )
+    return root, playlist, button
+
+
+def assert_native_playlist_opening() -> None:
+    """Exercise real timers, ownership, stacking, close and reopen without UI repairs."""
+    root, playlist, button = create_native_playlist_view()
+    errors: list[object] = []
+    root.report_callback_exception = lambda *error: errors.append(error)
+
+    def settle(milliseconds: int) -> None:
+        root.after(milliseconds, root.quit)
+        root.mainloop()
+
+    try:
+        settle(300)
+        previous = None
+        for cycle in range(2):
+            button.invoke()
+            dialog = root._playlist_cue_dialog
+            assert dialog is not previous
+            trace = []
+            dialog.bind(
+                "<Unmap>",
+                lambda event, trace=trace, owner=dialog: (
+                    trace.append((owner.state(), owner._state_before_windows_set_titlebar_color))
+                    if event.widget is owner
+                    else None
+                ),
+                add="+",
+            )
+            # Cover both native 5/10 ms titlebar callbacks and later 200/1000 ms work.
+            settle(1300)
+            assert dialog.state() == "normal" and dialog.winfo_viewable(), (
+                cycle,
+                dialog.state(),
+                trace,
+            )
+            assert str(dialog.transient()) == str(playlist)
+            stack = tuple(map(str, root.tk.call("wm", "stackorder", root._w)))
+            assert stack.index(str(dialog)) > stack.index(str(playlist)), stack
+            assert dialog.grab_current() is dialog
+            for action in (dialog._cancel, dialog._save_button):
+                assert action.winfo_viewable()
+                assert (
+                    action.winfo_rooty() + action.winfo_height()
+                    <= dialog.winfo_rooty() + dialog.winfo_height()
+                )
+            # A second request reuses the visible instance.
+            button.invoke()
+            assert root._playlist_cue_dialog is dialog
+            (dialog._cancel if cycle == 0 else dialog._save_button).invoke()
+            settle(100)
+            assert not dialog.winfo_exists()
+            assert root.grab_current() is None
+            previous = dialog
+        assert not errors, errors
+    finally:
+        root.destroy()

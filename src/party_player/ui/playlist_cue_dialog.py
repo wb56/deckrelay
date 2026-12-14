@@ -32,9 +32,8 @@ class PlaylistCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         ],
     ) -> None:
         super().__init__(parent)
-        # Native titlebar updates can process events during construction. Present
-        # only the complete form, with its fixed action row outside the scroll area.
-        self.withdraw()
+        # Keep CTk's native window state intact: resizable() schedules a Windows
+        # titlebar refresh which saves and later restores that state.
         self._controller = controller
         self._submit = submit
         self._save_submit = save_submit
@@ -42,7 +41,6 @@ class PlaylistCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._closed = False
         self._saving = False
         self._poll_after: str | None = None
-        self._present_after: str | None = None
         self.title("Playlist-Cues bearbeiten")
         apply_responsive_dialog_geometry(
             self, parent, preferred_size=(680, 580), minimum_size=(450, 380)
@@ -115,11 +113,10 @@ class PlaylistCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._play.configure(state="disabled")
         if not submit(lambda: controller.open(playlist_id, entry_id), self._loaded, self._failed):
             self._failed(RuntimeError("Playlist-Eintrag konnte nicht geladen werden."))
-        self._present_after = self.after_idle(self._present)
+        self._present()
 
     def _present(self) -> None:
-        """Reserve the footer before mapping and keep this editor above its playlist."""
-        self._present_after = None
+        """Present the completed editor without a delayed map/unmap state change."""
         if self._closed:
             return
         self.update_idletasks()
@@ -243,7 +240,5 @@ class PlaylistCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._controller.preview.stop()
         if self._poll_after is not None:
             self.after_cancel(self._poll_after)
-        if self._present_after is not None:
-            self.after_cancel(self._present_after)
         release_dialog(self)
         self.destroy()
