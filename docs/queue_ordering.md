@@ -20,6 +20,10 @@ Queue-Eintrag kopiert; vorhandene Queue-Einträge, andere Playlists und Katalogw
 bleiben unverändert. Spätere Änderungen an Playlist-Cues wirken erst beim erneuten
 Hinzufügen. Die bestehende Duplikatregel bleibt gültig.
 
+Beim manuellen Laden ins Deck werden die Cues des konkreten Queue-Eintrags bereits
+vor dessen Deck-Zuordnung aufgelöst. Die Deck-Anzeige und die Seek-Position beim
+Start verwenden damit dieselben Queue-Werte; die Katalogwerte bleiben unverändert.
+
 Der Playlist-Cue-Dialog gehört zur geöffneten Playlistansicht. Während Konstruktion
 und Bearbeitung bleibt nur ein Cue-Dialog offen; Speichern und Abbrechen stehen
 außerhalb des scrollbar gehaltenen Formulars. Halbautomatik lädt Queue-Titel, startet sie

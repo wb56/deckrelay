@@ -4043,6 +4043,86 @@ def test_loaded_deck_resolves_cues_from_its_assigned_queue_entry(tmp_path: Path)
     assert controller.deck_a.model.cue_in_source == "QUEUE_SNAPSHOT"
 
 
+@pytest.mark.parametrize("deck_id", ["A", "B"])
+def test_manual_queue_load_uses_playlist_cues_before_deck_assignment(
+    tmp_path: Path, deck_id: str
+) -> None:
+    controller, view = build_controller(tmp_path)
+    controller.initialize()
+    controller.set_automatic_deck_loading(False)
+    track = controller._library_service.get_track(1)
+    assert track is not None and controller._cue_points is not None
+    controller._cue_points.save_manual(track, 2.0, 110.0, 6.0)
+    catalog_cues = controller._cue_points.get(1)
+    original = controller._queue_service.add(1)
+    assert controller._saved_queues is not None
+    playlist = controller._saved_queues.save_current("Playlist")
+    occurrence = controller._saved_queues.save_entry_cues(
+        playlist.saved_queue_id, playlist.entries[0], 9.0, 95.0, 5.0
+    )
+    controller.add_playlist_track_to_queue(
+        1, playlist.saved_queue_id, occurrence.saved_queue_entry_id
+    )
+    entry = controller._queue_service.entries()[-1]
+    # First load into an unassigned deck, then replace a different queue occurrence.
+    for queue_id, cue_in, cue_out in (
+        (entry.queue_id, 9.0, 95.0),
+        (original.queue_id, 2.0, 110.0),
+    ):
+        controller.load_queue_track(queue_id, deck_id)
+        shown = view.decks[deck_id]
+        assert (shown.cue_in, shown.cue_out) == (cue_in, cue_out)
+        controller.toggle_deck_play_pause(deck_id)
+        deck = controller.deck_a if deck_id == "A" else controller.deck_b
+        assert deck.backend.get_position() == cue_in
+        assert controller._cue_points.get(1) == catalog_cues
+        controller.deck_action(deck_id, "pause")
+
+
+@pytest.mark.parametrize("background_preload", [False, True])
+def test_automatic_preload_keeps_queue_cues_on_both_decks(
+    tmp_path: Path, background_preload: bool
+) -> None:
+    controller, view = build_controller(
+        tmp_path, track_count=2, background_preload=background_preload
+    )
+    controller.initialize()
+    controller.set_automatic_deck_loading(False)
+    assert controller._cue_points is not None
+    catalog_cues = {}
+    for track_id, cue_in in ((1, 9.0), (2, 13.0)):
+        track = controller._library_service.get_track(track_id)
+        assert track is not None
+        controller._cue_points.save_manual(track, 2.0, 110.0, 6.0)
+        catalog_cues[track_id] = controller._cue_points.get(track_id)
+        controller._queue_service.add(
+            track_id,
+            cue_in_override=cue_in,
+            cue_out_override=95.0,
+            fade_duration_override=5.0,
+            cue_override_source="snapshot",
+        )
+    controller._refresh_queue()
+    controller.set_automatic_deck_loading(True)
+    if background_preload:
+        drain_background_until(
+            controller,
+            lambda: all(
+                d.model.loaded_track is not None for d in (controller.deck_a, controller.deck_b)
+            ),
+            description="Queue-Cue-Vorladen beider Decks",
+        )
+    for deck in (controller.deck_a, controller.deck_b):
+        track = deck.model.loaded_track
+        assert track is not None
+        expected = 9.0 if track.id == 1 else 13.0
+        assert view.decks[deck.model.deck_id].cue_in == expected
+        assert deck.model.cue_out == 95.0
+        controller.toggle_deck_play_pause(deck.model.deck_id)
+        assert deck.backend.get_position() == expected
+        assert controller._cue_points.get(track.id) == catalog_cues[track.id]
+
+
 def test_waiting_queue_cues_are_edited_without_changing_global_track_cues(
     tmp_path: Path,
 ) -> None:

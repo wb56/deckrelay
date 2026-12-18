@@ -3431,7 +3431,8 @@ class MainController:
             deck.load(track)
             self._mark_deck_reusable(deck.model.deck_id, "Titel wurde manuell erfolgreich geladen")
             self._apply_resolved_equalizer(deck, self._resolve_equalizer(deck, track, queue_id))
-            self._apply_cue_points(deck)
+            queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
+            self._apply_cue_points(deck, queue_entry)
             self._apply_loudness(deck)
             self._queue_service.release_deck_assignments(deck.model.deck_id, queue_id)
             self._deck_queue_ids[deck.model.deck_id] = queue_id
@@ -4342,7 +4343,10 @@ class MainController:
                 resolved,
             )
 
-    def _apply_cue_points(self, deck: DeckController) -> None:
+    def _apply_cue_points(
+        self, deck: DeckController, queue_entry: QueueEntry | None = None
+    ) -> None:
+        """Use an explicit queue occurrence before its deck assignment is published."""
         track = deck.model.loaded_track
         if track is None:
             return
@@ -4357,8 +4361,9 @@ class MainController:
                 "GLOBAL",
             )
         else:
-            queue_id = self._deck_queue_ids.get(deck.model.deck_id)
-            queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
+            if queue_entry is None:
+                queue_id = self._deck_queue_ids.get(deck.model.deck_id)
+                queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
             boundaries = self._cue_points.resolve(
                 track, self.AUTOMATIC_OVERLAP_SECONDS, queue_entry
             )
