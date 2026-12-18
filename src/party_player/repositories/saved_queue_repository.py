@@ -125,6 +125,39 @@ class SavedQueueRepository:
             int(row["id"]),
         )
 
+    def update_entry_cues(
+        self, saved_queue_id: int, original: SavedQueueEntry, updated: SavedQueueEntry
+    ) -> None:
+        """Update one unchanged entry; reject deleted or concurrently edited entries."""
+        with self._database.connect() as connection:
+            changed = connection.execute(
+                """UPDATE saved_queue_entries
+                   SET cue_in=?, cue_out=?, fade_duration=?, cue_source=?
+                   WHERE id=? AND saved_queue_id=? AND track_id=? AND position=?
+                     AND cue_in IS ? AND cue_out IS ? AND fade_duration IS ?
+                     AND cue_source=?""",
+                (
+                    updated.cue_in,
+                    updated.cue_out,
+                    updated.fade_duration,
+                    updated.cue_source,
+                    original.saved_queue_entry_id,
+                    saved_queue_id,
+                    original.track_id,
+                    original.position,
+                    original.cue_in,
+                    original.cue_out,
+                    original.fade_duration,
+                    original.cue_source,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("Der Playlist-Eintrag wurde geändert. Bitte erneut öffnen.")
+            connection.execute(
+                "UPDATE saved_queues SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (saved_queue_id,),
+            )
+
     def get(self, saved_queue_id: int) -> SavedQueue | None:
         with self._database.connect() as connection:
             queue_row = connection.execute(

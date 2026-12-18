@@ -117,6 +117,8 @@ from party_player.controllers.selection_rule_settings_controller import (
 )
 from party_player.ui.selection_rule_settings_dialog import SelectionRuleSettingsDialog
 from party_player.ui.automatic_selection_preview_dialog import AutomaticSelectionPreviewDialog
+from party_player.ui.playlist_cue_dialog import PlaylistCueDialog
+from party_player.controllers.playlist_cue_controller import PlaylistCueController
 from party_player.ui.automatic_selection_plan_dialog import AutomaticSelectionPlanDialog
 from party_player.ui.dirty_row_scheduler import DirtyRowScheduler, RenderBatchStatistics
 from party_player.performance_monitor import PerformanceMonitor
@@ -447,6 +449,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
             request_restart=self._request_controlled_restart,
         )
         self._cue_controller: CuePointController | None = None
+        self._playlist_cue_controller: PlaylistCueController | None = None
+        self._playlist_cue_dialog: PlaylistCueDialog | None = None
+        self._playlist_cue_opening = False
         self._loudness_controller: LoudnessController | None = None
         self._metadata_analysis: MetadataAnalysisService | None = None
         self._queue_tooltips: list[Tooltip] = []
@@ -5565,12 +5570,20 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                         ),
                         (
                             "+ Queue",
-                            lambda item=track: self._add_playlist_track(item.id),
+                            lambda item=entry: self._add_playlist_track(
+                                item.track_id, playlist.saved_queue_id, item.saved_queue_entry_id
+                            ),
                         ),
                         (
                             "Tempo…",
                             lambda item=entry: self._edit_saved_queue_tempo(
                                 item.saved_queue_entry_id
+                            ),
+                        ),
+                        (
+                            "Cues …",
+                            lambda item=entry: self._edit_playlist_cues(
+                                playlist.saved_queue_id, item.saved_queue_entry_id, parent=dialog
                             ),
                         ),
                     ),
@@ -5584,6 +5597,35 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         playlist_search.bind("<KeyRelease>", lambda _event: render_playlist(playlist_search.get()))
         playlist_search.focus_set()
         render_playlist()
+
+    def bind_playlist_cue_controller(self, controller: PlaylistCueController) -> None:
+        """Attach the playlist-scoped editor without exposing an audio backend to UI."""
+        self._playlist_cue_controller = controller
+
+    def _edit_playlist_cues(
+        self, playlist_id: int, entry_id: int | None, *, parent: Any | None = None
+    ) -> None:
+        if self._playlist_cue_controller is None or self._controller is None or entry_id is None:
+            return
+        if self._playlist_cue_opening:
+            return
+        current = self._playlist_cue_dialog
+        if current is not None and current.winfo_exists():
+            current.lift()
+            current.focus_set()
+            return
+        self._playlist_cue_opening = True
+        try:
+            self._playlist_cue_dialog = PlaylistCueDialog(
+                parent if parent is not None else self,
+                self._playlist_cue_controller,
+                playlist_id,
+                entry_id,
+                self._controller.load_track_editor_view_model,
+                self._controller.submit_playlist_cue_save,
+            )
+        finally:
+            self._playlist_cue_opening = False
 
     def _edit_saved_queue_tempo(self, entry_id: int | None) -> None:
         if entry_id is None or self._metadata_analysis is None or self._controller is None:
@@ -6552,9 +6594,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         if self._controller is not None:
             self._controller.load_playlist_track(track_id, deck_id)
 
-    def _add_playlist_track(self, track_id: int) -> None:
-        if self._controller is not None:
-            self._controller.add_playlist_track_to_queue(track_id)
+    def _add_playlist_track(self, track_id: int, playlist_id: int, entry_id: int | None) -> None:
+        if self._controller is not None and entry_id is not None:
+            self._controller.add_playlist_track_to_queue(track_id, playlist_id, entry_id)
 
     def _crossfade(self, value: float) -> None:
         if self._controller is not None:

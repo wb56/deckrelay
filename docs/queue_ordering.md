@@ -13,3 +13,28 @@ und ID lösen Gleichstände deterministisch auf, auch nach einem Neustart.
 
 Beim Kopieren einer offenen Queue in eine neue Session wird genau dieselbe
 Reihenfolge verwendet und in zusammenhängende neue Positionen überführt.
+
+„+ Queue“ in der Playlistansicht liest die gespeicherten Cues des konkreten
+Playlist-Eintrags zum Zeitpunkt des Hinzufügens. Die Werte werden nur in den neuen
+Queue-Eintrag kopiert; vorhandene Queue-Einträge, andere Playlists und Katalogwerte
+bleiben unverändert. Spätere Änderungen an Playlist-Cues wirken erst beim erneuten
+Hinzufügen. Die bestehende Duplikatregel bleibt gültig.
+
+Beim manuellen Laden ins Deck werden die Cues des konkreten Queue-Eintrags bereits
+vor dessen Deck-Zuordnung aufgelöst. Die Deck-Anzeige und die Seek-Position beim
+Start verwenden damit dieselben Queue-Werte; die Katalogwerte bleiben unverändert.
+
+Der Playlist-Cue-Dialog gehört zur geöffneten Playlistansicht. Während Konstruktion
+und Bearbeitung bleibt nur ein Cue-Dialog offen; Speichern und Abbrechen stehen
+außerhalb des scrollbar gehaltenen Formulars. Halbautomatik lädt Queue-Titel, startet sie
+aber nicht selbstständig. Automatisches Starten erfordert eine laufende Automatik;
+„+ Queue“ setzt eine manuell pausierte oder gestoppte Automatik nicht zurück.
+
+Unter Windows bleibt der Cue-Dialog während der Konstruktion im normalen
+CustomTkinter-Fensterzustand und wird nach dem Formularaufbau direkt präsentiert.
+Ein zusätzliches `withdraw()` mit verzögertem Anzeigen würde mit der durch
+`resizable()` geplanten Titelleistenaktualisierung kollidieren: Diese kann den
+gespeicherten Zustand `withdrawn` nach dem Anzeigen wiederherstellen. Der native
+Windows-Regressionstest öffnet über den unveränderten Playlistknopf, wartet die
+verzögerten Callbacks ab und prüft Sichtbarkeit, Stapelreihenfolge, Schließen und
+erneutes Öffnen. Geometrie und Fensteranzeige werden dabei nicht ersetzt.

@@ -2064,6 +2064,30 @@ class MainController:
             executor=self._track_editor_executor,
         )
 
+    def submit_playlist_cue_save(
+        self,
+        save: Callable[[], object],
+        completed: Callable[[object], None],
+        failed: Callable[[Exception], None],
+    ) -> bool:
+        """Use the restore-aware persistence worker and dispatch completion to Tk."""
+
+        def worker() -> None:
+            try:
+                result = save()
+            except Exception as exc:
+
+                def publish_failure(error: Exception = exc) -> None:
+                    failed(error)
+
+                self._publish_gui_callback(publish_failure, "playlist_cue_save")
+                return
+            self._publish_gui_callback(lambda: completed(result), "playlist_cue_save")
+
+        return self._start_worker(
+            worker, "playlist-cue-save", "playlist_cue_save", executor=self._persistence_executor
+        )
+
     def select_queue_entry(self, queue_id: int | None) -> None:
         """Publish targeted deselection/selection events without changing queue data."""
         if queue_id is not None and not any(
@@ -2296,8 +2320,33 @@ class MainController:
             return
         self._load_track(track, self._deck(deck_id))
 
-    def add_playlist_track_to_queue(self, track_id: int) -> None:
-        self.add_catalog_track_to_queue(track_id)
+    def add_playlist_track_to_queue(
+        self, track_id: int, playlist_id: int | None = None, entry_id: int | None = None
+    ) -> None:
+        """Append occurrence cues; legacy track-only callers keep catalog inheritance."""
+        if playlist_id is None and entry_id is None:
+            self.add_catalog_track_to_queue(track_id)
+            return
+        if self._saved_queues is None:
+            return
+        try:
+            if playlist_id is None or entry_id is None:
+                raise ValueError("Playlist-Eintrag nicht gefunden. Bitte erneut öffnen.")
+            entry, track = self._saved_queues.cue_entry(playlist_id, entry_id)
+            if entry.track_id != track_id:
+                raise ValueError("Playlist-Eintrag wurde geändert. Bitte erneut öffnen.")
+            self._saved_queues.validate_snapshot(entry, track)
+            self._queue_service.add(
+                track_id,
+                cue_in_override=entry.cue_in,
+                cue_out_override=entry.cue_out,
+                fade_duration_override=entry.fade_duration,
+                cue_override_source=entry.cue_source,
+            )
+            self._refresh_queue()
+            self._auto_load()
+        except Exception as exc:
+            self._handle_error("Queue konnte nicht geändert werden", exc)
 
     def mark_queue_track_played(self, queue_id: int) -> None:
         self._queue.mark_played(queue_id)
@@ -3382,7 +3431,8 @@ class MainController:
             deck.load(track)
             self._mark_deck_reusable(deck.model.deck_id, "Titel wurde manuell erfolgreich geladen")
             self._apply_resolved_equalizer(deck, self._resolve_equalizer(deck, track, queue_id))
-            self._apply_cue_points(deck)
+            queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
+            self._apply_cue_points(deck, queue_entry)
             self._apply_loudness(deck)
             self._queue_service.release_deck_assignments(deck.model.deck_id, queue_id)
             self._deck_queue_ids[deck.model.deck_id] = queue_id
@@ -4293,7 +4343,10 @@ class MainController:
                 resolved,
             )
 
-    def _apply_cue_points(self, deck: DeckController) -> None:
+    def _apply_cue_points(
+        self, deck: DeckController, queue_entry: QueueEntry | None = None
+    ) -> None:
+        """Use an explicit queue occurrence before its deck assignment is published."""
         track = deck.model.loaded_track
         if track is None:
             return
@@ -4308,8 +4361,9 @@ class MainController:
                 "GLOBAL",
             )
         else:
-            queue_id = self._deck_queue_ids.get(deck.model.deck_id)
-            queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
+            if queue_entry is None:
+                queue_id = self._deck_queue_ids.get(deck.model.deck_id)
+                queue_entry = self._queue_service.entry(queue_id) if queue_id is not None else None
             boundaries = self._cue_points.resolve(
                 track, self.AUTOMATIC_OVERLAP_SECONDS, queue_entry
             )
