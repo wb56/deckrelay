@@ -34,9 +34,16 @@ class SavedQueueRepository:
         if not entries:
             raise ValueError("Die aktuelle Queue enthält keine geplanten Titel")
         with self._database.connect() as connection:
+            created = (
+                connection.execute(
+                    """INSERT INTO saved_queues (name) VALUES (?)
+                   ON CONFLICT(name) DO NOTHING""",
+                    (normalized_name,),
+                ).rowcount
+                == 1
+            )
             connection.execute(
-                """INSERT INTO saved_queues (name) VALUES (?)
-                   ON CONFLICT(name) DO UPDATE SET updated_at = CURRENT_TIMESTAMP""",
+                "UPDATE saved_queues SET updated_at = CURRENT_TIMESTAMP WHERE name = ? COLLATE NOCASE",
                 (normalized_name,),
             )
             row = connection.execute(
@@ -45,6 +52,14 @@ class SavedQueueRepository:
             ).fetchone()
             assert row is not None
             saved_queue_id = int(row["id"])
+            if created:
+                # SQLite may reuse a deleted playlist's ID. A new row must never
+                # silently inherit that deleted playlist's automatic supply role.
+                connection.execute(
+                    """UPDATE party_settings SET value = 'playlist:-1'
+                       WHERE key = 'automatic_selection_source' AND value = ?""",
+                    (f"playlist:{saved_queue_id}",),
+                )
             connection.execute(
                 "DELETE FROM saved_queue_entries WHERE saved_queue_id = ?",
                 (saved_queue_id,),
@@ -88,6 +103,27 @@ class SavedQueueRepository:
             for position, entry in enumerate(entries, start=1)
         )
         return SavedQueue(saved_queue_id, normalized_name, normalized_entries)
+
+    def track_entry(self, saved_queue_id: int, track_id: int) -> SavedQueueEntry | None:
+        """Read the first occurrence's cues; supply selection does not repeat entries."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """SELECT id, track_id, position, cue_in, cue_out, fade_duration, cue_source
+                   FROM saved_queue_entries WHERE saved_queue_id=? AND track_id=?
+                   ORDER BY position, id LIMIT 1""",
+                (saved_queue_id, track_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return SavedQueueEntry(
+            int(row["track_id"]),
+            int(row["position"]),
+            row["cue_in"],
+            row["cue_out"],
+            row["fade_duration"],
+            str(row["cue_source"]),
+            int(row["id"]),
+        )
 
     def get(self, saved_queue_id: int) -> SavedQueue | None:
         with self._database.connect() as connection:

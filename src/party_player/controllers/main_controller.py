@@ -6146,7 +6146,8 @@ class MainController:
                     AutomaticSelectionPlanExecutionStatus.NO_REMAINING_STEP,
                 }:
                     self._automatic_status_reason = (
-                        "Keine weiteren sicheren Kandidaten für den Mindestvorrat verfügbar"
+                        "Kein passender Titel im gewählten Automatikvorrat verfügbar; "
+                        "Quelle, Playlist und Filter unter Anpassen prüfen"
                     )
                 elif result is not None and result.status in {
                     AutomaticSelectionPlanExecutionStatus.RECALCULATION_REQUIRED,
@@ -6154,7 +6155,7 @@ class MainController:
                     AutomaticSelectionPlanExecutionStatus.PERSISTENCE_FAILED,
                 }:
                     self._automatic_status_reason = (
-                        "Nachfüllen blockiert; Automatikplan bitte anpassen"
+                        "Nachfüllen blockiert; Automatikvorrat und Plan unter Anpassen prüfen"
                     )
                 else:
                     self._automatic_status_reason = ""
@@ -6227,11 +6228,20 @@ class MainController:
         count: int,
         completed: Callable[[SelectionPreview], None],
         failed: Callable[[str], None],
+        *,
+        source: str | None = None,
     ) -> bool:
         """Calculate the existing state-neutral preview away from the Tk thread."""
 
         def worker() -> None:
             try:
+                if source is not None:
+                    if self._settings is None:
+                        raise ValueError("Automatikquelle kann nicht gespeichert werden")
+                    playlist_id = (
+                        None if source == "catalog" else int(source.removeprefix("playlist:"))
+                    )
+                    self._settings.set_automatic_selection_playlist_id(playlist_id)
                 preview = self._queue_service.preview_automatic_selection(count)
             except Exception:
                 self._logger.exception("Automatik-Vorschau konnte nicht berechnet werden")
@@ -6250,6 +6260,41 @@ class MainController:
             worker,
             "automatic-selection-preview",
             "automatic-selection-preview",
+        )
+
+    def request_automatic_selection_sources(
+        self,
+        completed: Callable[[list[tuple[int, str]], int | None], None],
+        failed: Callable[[str], None],
+    ) -> bool:
+        """Load stable supply IDs and persisted selection away from the GUI thread."""
+
+        def worker() -> None:
+            try:
+                playlists = (
+                    [(item.saved_queue_id, item.name) for item in self._saved_queues.list()]
+                    if self._saved_queues is not None
+                    else []
+                )
+                selected = (
+                    self._settings.automatic_selection_playlist_id()
+                    if self._settings is not None
+                    else None
+                )
+            except Exception:
+                if not self._closed:
+                    self._publish_gui_callback(
+                        lambda: failed("Automatikquellen konnten nicht geladen werden."),
+                        "automatic-selection-sources",
+                    )
+                return
+            if not self._closed:
+                self._publish_gui_callback(
+                    lambda: completed(playlists, selected), "automatic-selection-sources"
+                )
+
+        return self._start_worker(
+            worker, "automatic-selection-sources", "automatic-selection-sources"
         )
 
     def selection_catalog_filter(self) -> SelectionCatalogFilter:
@@ -6447,37 +6492,71 @@ class MainController:
         if session is None or basis is None or basis.session_id != session.session_id:
             failed("Die Vorschau gehört nicht mehr zur aktuellen Sitzung. Bitte neu berechnen.")
             return False
-        entries = [SavedQueueEntry(step.track_id, step.position) for step in preview.steps]
+        entries = [
+            (
+                replace(step.cue_snapshot, position=step.position)
+                if step.cue_snapshot is not None
+                else SavedQueueEntry(step.track_id, step.position)
+            )
+            for step in preview.steps
+        ]
         if not entries:
             failed("Die Vorschau enthält keine Titel.")
             return False
-        if replace_queue:
-            self._pause_automatic_queue(
-                "Eine neue bearbeitbare Queue wird aus der Auswahl zusammengestellt"
-            )
-            for entry in self._queue_service.entries():
-                if entry.source is not QueueSource.AUTOMATIC or entry.status not in {
-                    QueueStatus.PREPARING,
-                    QueueStatus.READY,
-                }:
-                    continue
-                deck = self._deck(entry.loaded_deck) if entry.loaded_deck in {"A", "B"} else None
-                if deck is not None and (
-                    deck.backend.is_playing() or deck.model.state == DeckState.PLAYING
-                ):
-                    continue
-                self._release_prepared_queue_entry(entry)
-                self._queue_service.remove_prepared(entry.queue_id)
+
+        def prepare_queue() -> None:
+            if replace_queue:
+                self._pause_automatic_queue(
+                    "Eine neue bearbeitbare Queue wird aus der Auswahl zusammengestellt"
+                )
+                for entry in self._queue_service.entries():
+                    if entry.source is not QueueSource.AUTOMATIC or entry.status not in {
+                        QueueStatus.PREPARING,
+                        QueueStatus.READY,
+                    }:
+                        continue
+                    deck = (
+                        self._deck(entry.loaded_deck) if entry.loaded_deck in {"A", "B"} else None
+                    )
+                    if deck is not None and (
+                        deck.backend.is_playing() or deck.model.state == DeckState.PLAYING
+                    ):
+                        continue
+                    self._release_prepared_queue_entry(entry)
+                    self._queue_service.remove_prepared(entry.queue_id)
+            self._start_worker(worker, "automatic-queue-adoption", "automatic-queue-adoption")
+
+        def validate() -> None:
+            try:
+                current = self._queue_service.automatic_preview_is_current(preview)
+            except Exception:
+                self._logger.exception("Playlist-Cue-Vorschau konnte nicht geprüft werden")
+                current = False
+            if current:
+                self._publish_gui_callback(prepare_queue, "automatic-queue-adoption")
+            else:
+                self._publish_gui_callback(
+                    lambda: failed("Playlist-Vorrat oder Cue-Werte geändert. Bitte neu berechnen."),
+                    "automatic-queue-adoption",
+                )
 
         def worker() -> None:
             try:
+                if not self._queue_service.automatic_preview_is_current(preview):
+                    self._publish_gui_callback(
+                        lambda: failed(
+                            "Playlist-Vorrat oder Cue-Werte geändert. Bitte neu berechnen."
+                        ),
+                        "automatic-queue-adoption",
+                    )
+                    return
                 service = self._automatic_plan_ui
                 if replace_queue and service is not None:
                     service.discard_resumable_for_session(session.session_id)
                 added, skipped = self._queue_service.add_many(
                     entries,
                     source=QueueSource.AUTOMATIC.value,
-                    use_saved_cues=False,
+                    use_saved_cues=True,
                     replace_queue=replace_queue,
                 )
             except Exception:
@@ -6497,9 +6576,9 @@ class MainController:
             self._publish_gui_callback(accepted, "automatic-queue-adoption")
 
         return self._start_worker(
-            worker,
-            "automatic-queue-adoption",
-            "automatic-queue-adoption",
+            validate,
+            "automatic-queue-validation",
+            "automatic-queue-validation",
         )
 
     def _start_worker(

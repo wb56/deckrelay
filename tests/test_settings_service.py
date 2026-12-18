@@ -14,6 +14,30 @@ from party_player.presentation import PresentationPreference, Workspace
 from party_player.system_dependencies import DependencySelectionMode
 
 
+@pytest.mark.parametrize("playlist_id", [None, 42])
+def test_automatic_supply_survives_restart_without_resolving_missing_playlist(
+    tmp_path: Path, playlist_id: int | None
+) -> None:
+    database = Database(tmp_path / "supply.db")
+    migrate(database)
+    service = SettingsService(PartyPlayerRepository(database))
+    assert service.automatic_selection_playlist_id() is None
+    service.set_automatic_selection_playlist_id(playlist_id)
+    assert (
+        SettingsService(PartyPlayerRepository(database)).automatic_selection_playlist_id()
+        == playlist_id
+    )
+
+
+@pytest.mark.parametrize("raw", ["", "playlist:gone", "playlist:0", "playlist:-2", "unknown"])
+def test_invalid_automatic_supply_never_becomes_catalog(tmp_path: Path, raw: str) -> None:
+    database = Database(tmp_path / "invalid-supply.db")
+    migrate(database)
+    repository = PartyPlayerRepository(database)
+    repository.set_setting("automatic_selection_source", raw)
+    assert SettingsService(repository).automatic_selection_playlist_id() == -1
+
+
 def test_selection_catalog_filter_survives_service_recreation(tmp_path: Path) -> None:
     database = Database(tmp_path / "selection-filter.db")
     migrate(database)

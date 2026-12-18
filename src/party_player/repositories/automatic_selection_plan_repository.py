@@ -18,7 +18,7 @@ from party_player.automatic_selection_plan import (
 )
 from party_player.database.connection import Database
 from party_player.enums import QueueSource, QueueStatus
-from party_player.models import QueueEntry
+from party_player.models import QueueEntry, SavedQueueEntry
 from party_player.repository import PartyPlayerRepository
 
 
@@ -610,7 +610,12 @@ class AutomaticSelectionPlanRepository:
             return self._load_steps(connection, candidate)
 
     def materialize_step(
-        self, plan_id: str, position: int, expected_revision: int
+        self,
+        plan_id: str,
+        position: int,
+        expected_revision: int,
+        *,
+        cue_snapshot: SavedQueueEntry | None = None,
     ) -> tuple[AutomaticSelectionPlanBundle, QueueEntry]:
         with self._database.transaction() as connection:
             plan = self._required_plan(connection, plan_id)
@@ -631,8 +636,16 @@ class AutomaticSelectionPlanRepository:
                 raise ValueError("only active plans can materialize steps")
             if str(row["status"]) != AutomaticSelectionPlanStepStatus.PLANNED:
                 raise ValueError("only planned steps can be materialized")
+            if cue_snapshot is not None and cue_snapshot.track_id != int(row["track_id"]):
+                raise ValueError("cue snapshot belongs to another track")
             entry = self._party_repository.add_queue_entry(
-                plan.session_id, int(row["track_id"]), QueueSource.AUTOMATIC
+                plan.session_id,
+                int(row["track_id"]),
+                QueueSource.AUTOMATIC,
+                cue_in_override=cue_snapshot.cue_in if cue_snapshot else None,
+                cue_out_override=cue_snapshot.cue_out if cue_snapshot else None,
+                fade_duration_override=cue_snapshot.fade_duration if cue_snapshot else None,
+                cue_override_source=cue_snapshot.cue_source if cue_snapshot else "inherited",
             )
             cursor = connection.execute(
                 """UPDATE automatic_selection_plan_steps

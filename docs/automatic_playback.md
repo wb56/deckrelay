@@ -39,6 +39,22 @@ auf das freie Deck und wechselt abwechselnd zwischen Deck A und Deck B.
 
 ### Fortlaufende Auswahl und Mindestvorrat
 
+Unter **Queue automatisch zusammenstellen** beziehungsweise **Anpassen** lässt sich
+bei **Automatikvorrat** zwischen **Gesamter Katalog** und einer gespeicherten Playlist
+wählen. **Vorschau berechnen** übernimmt und speichert diese Quelle für die nächste
+automatische Auswahl und das fortlaufende Nachfüllen. Die Playlist ist ein
+Kandidatenvorrat; ihre Reihenfolge ist keine feste Abspielreihenfolge. Auswahlregeln,
+Wiederholungsschutz, Filter und die Priorität bereits eingereihter Titel gelten weiter.
+
+Die Quelle bleibt beim Neustart erhalten, unabhängig davon, welche Playlist im
+Quellenbereich geöffnet wird. Leere, fehlende oder gelöschte Vorrats-Playlists und
+Vorräte ohne passende Titel führen zu einem Hinweis und keinem weiteren Vorschlag.
+Es gibt keinen automatischen Rückfall auf Katalog oder Notfall-Playlist. Die ausdrücklich
+gewählte Notfallfunktion bleibt unabhängig davon verfügbar. Zum Quellenwechsel den
+Dialog öffnen, eine Quelle wählen und die Vorschau neu berechnen. Bereits eingereihte
+Titel bleiben erhalten; noch nicht eingereihte Planschritte außerhalb des aktuellen
+Vorrats pausieren das Nachfüllen und erfordern eine neue Planung unter **Anpassen**.
+
 **Vorrat x/5** zählt automatische Queue-Einträge, die warten, vorbereitet werden oder
 bereitstehen. Der spielende Titel und erledigte Einträge zählen nicht dazu. Bei
 Queue-Änderungen und beim Fortsetzen wird im Hintergrund bis zum Mindestvorrat
