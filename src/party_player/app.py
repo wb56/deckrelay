@@ -24,6 +24,7 @@ from party_player.controllers.cue_point_controller import CuePointController
 from party_player.controllers.loudness_controller import LoudnessController
 from party_player.controllers.overlay_controller import OverlayController
 from party_player.controllers.playlist_cue_controller import PlaylistCueController
+from party_player.controllers.queue_cue_controller import QueueCueController
 from party_player.controllers.selection_rule_settings_controller import (
     SelectionRuleSettingsController,
 )
@@ -770,6 +771,9 @@ class PartyPlayerApplication:
             or cue_controller.active_preview_count > 0,
         )
         window.bind_playlist_cue_controller(playlist_cue_controller)
+        window.bind_queue_cue_controller(
+            QueueCueController(queue_service, cue_points, playlist_cue_controller.preview)
+        )
         loudness_controller = LoudnessController(
             loudness,
             library_service,

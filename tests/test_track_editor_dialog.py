@@ -18,8 +18,9 @@ from party_player.track_suitability import TrackSuitabilityStatus
 
 def _queue_cue_dialog(values: tuple[str, str, str]) -> SimpleNamespace:
     fields = [SimpleNamespace(get=lambda value=value: value) for value in values]
-    return SimpleNamespace(
+    dialog = SimpleNamespace(
         _controller=Mock(),
+        _preview_controller=Mock(),
         _queue_id=42,
         _cue_in=fields[0],
         _cue_out=fields[1],
@@ -29,6 +30,9 @@ def _queue_cue_dialog(values: tuple[str, str, str]) -> SimpleNamespace:
         _replace_fields=Mock(),
         destroy=Mock(),
     )
+    dialog._values = dialogs.QueueCueDialog._values.__get__(dialog)
+    dialog._close = dialog.destroy
+    return dialog
 
 
 @pytest.mark.parametrize(

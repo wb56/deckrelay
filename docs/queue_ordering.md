@@ -24,6 +24,23 @@ Beim manuellen Laden ins Deck werden die Cues des konkreten Queue-Eintrags berei
 vor dessen Deck-Zuordnung aufgelöst. Die Deck-Anzeige und die Seek-Position beim
 Start verwenden damit dieselben Queue-Werte; die Katalogwerte bleiben unverändert.
 
+Der Queue-Cue-Editor bietet Play/Pause, Stop, einen Positionsregler und eine laufende
+Zeitanzeige. „Position als Cue In/Out“ übernimmt die Vorhörposition mit
+Millisekundenauflösung in das jeweilige Eingabefeld. Vorhören verwendet die noch
+ungespeicherten Werte und bei leeren Feldern die Katalogvorgaben. Es läuft über
+denselben unabhängigen Vorhörplayer wie im Playlist-Cue-Editor, ohne ein Deck zu
+laden, zu starten oder zu verschieben. Bei laufender Deck-, Overlay- oder
+Titelvorhörwiedergabe ist es gesperrt; startet eine solche Wiedergabe während des
+Vorhörens, beendet der Vorhörworker seine eigene Ausgabe.
+
+Speichern ändert ausschließlich den ausgewählten Queue-Eintrag. Abbrechen,
+Fensterschließen und Escape stoppen das Vorhören und verwerfen ungespeicherte
+Eingaben. Katalogwerte und gespeicherte Playlists bleiben unverändert. Die
+bestehenden direkten Aktionen „Titelwerte übernehmen“ und „Queue-Werte
+zurücksetzen“ sowie die Bestätigung bei geladenen oder laufenden Queue-Einträgen
+bleiben erhalten; „Sichere Standardwerte“ füllt weiterhin nur das Formular.
+Speichern und Abbrechen bleiben außerhalb des vertikal scrollbar gehaltenen Inhalts.
+
 Der Playlist-Cue-Dialog gehört zur geöffneten Playlistansicht. Während Konstruktion
 und Bearbeitung bleibt nur ein Cue-Dialog offen; Speichern und Abbrechen stehen
 außerhalb des scrollbar gehaltenen Formulars. Halbautomatik lädt Queue-Titel, startet sie

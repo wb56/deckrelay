@@ -46,6 +46,7 @@ from party_player.ui.loudness_dialogs import (  # noqa: F401
     NormalizationSettingsDialog,
     _parse_gain_db,
 )
+from party_player.ui.queue_cue_dialog import QueueCueDialog as QueueCueDialog
 from party_player.ui.tooltip import Tooltip
 from party_player.track_suitability import TrackSuitabilityStatus
 from party_player.ui.help_content import tempo_analysis_help_text
@@ -1840,134 +1841,6 @@ class CuePointDialog(ctk.CTkToplevel):  # type: ignore[misc]
     @classmethod
     def _clear(cls, entry: ctk.CTkEntry) -> None:
         cls._replace(entry, "")
-
-
-class QueueCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
-    """Edit cue overrides owned by one waiting party-queue entry."""
-
-    def __init__(self, parent: Any, controller: Any, queue_id: int) -> None:
-        super().__init__(parent)
-        self._controller = controller
-        self._queue_id = queue_id
-        state = controller.queue_cue_state(queue_id)
-        self.title("Queue-Cues bearbeiten")
-        self.geometry("620x440")
-        self.transient(parent)
-        self.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(self, text=state.title, font=("Segoe UI", 18, "bold")).grid(
-            row=0, column=0, columnspan=2, padx=20, pady=(20, 14), sticky="w"
-        )
-        self._cue_in = self._field(1, "Cue In", state.cue_in_override)
-        self._cue_out = self._field(2, "Cue Out", state.cue_out_override)
-        self._fade = self._field(3, "Überblenddauer", state.fade_duration_override)
-        self._effective = ctk.CTkLabel(self, text="", justify="left", text_color="#b8c7d9")
-        self._effective.grid(row=4, column=0, columnspan=2, padx=20, pady=12, sticky="w")
-        self._show_effective(state)
-        cue_actions = ctk.CTkFrame(self, fg_color="transparent")
-        cue_actions.grid(row=5, column=0, columnspan=2, padx=20, pady=4, sticky="ew")
-        ctk.CTkButton(
-            cue_actions, text="Titelwerte übernehmen", command=self._adopt_title_values
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            cue_actions,
-            text="Queue-Werte zurücksetzen",
-            fg_color="#6d5555",
-            command=self._reset_queue_values,
-        ).pack(side="left", padx=6)
-        ctk.CTkButton(
-            cue_actions,
-            text="Sichere Standardwerte",
-            fg_color="#8a6d1f",
-            command=self._use_safe_defaults,
-        ).pack(side="left", padx=6)
-        self._error = ctk.CTkLabel(self, text="", text_color="#ff8585", wraplength=560)
-        self._error.grid(row=6, column=0, columnspan=2, padx=20, pady=4, sticky="w")
-        buttons = ctk.CTkFrame(self, fg_color="transparent")
-        buttons.grid(row=7, column=0, columnspan=2, padx=20, pady=(12, 20), sticky="e")
-        ctk.CTkButton(buttons, text="Abbrechen", fg_color="#555555", command=self.destroy).pack(
-            side="right", padx=5
-        )
-        ctk.CTkButton(buttons, text="Speichern", fg_color="#2f7d4f", command=self._save).pack(
-            side="right", padx=5
-        )
-        self.grab_set()
-        self.focus_force()
-
-    def _field(self, row: int, label: str, value: float | None) -> ctk.CTkEntry:
-        ctk.CTkLabel(self, text=f"{label} in Sekunden:").grid(
-            row=row, column=0, padx=20, pady=8, sticky="w"
-        )
-        entry = ctk.CTkEntry(self)
-        entry.grid(row=row, column=1, padx=20, pady=8, sticky="ew")
-        if value is not None:
-            entry.insert(0, f"{value:.3f}")
-        return entry
-
-    def _save(self) -> None:
-        try:
-            state = self._controller.save_queue_cues(
-                self._queue_id,
-                TrackEditorController.parse_optional_seconds(self._cue_in.get(), "Cue In"),
-                TrackEditorController.parse_optional_seconds(self._cue_out.get(), "Cue Out"),
-                TrackEditorController.parse_optional_seconds(self._fade.get(), "Überblenddauer"),
-            )
-        except ValueError as exc:
-            self._error.configure(text=str(exc))
-            return
-        self._show_effective(state)
-        self.destroy()
-
-    def _show_effective(self, state: Any) -> None:
-        resolved = state.resolved
-        warning = f"\n⚠ {resolved.warning}" if resolved.warning else ""
-        self._effective.configure(
-            text=(
-                f"Wirksam: {resolved.cue_in:.2f} s → {resolved.cue_out:.2f} s\n"
-                f"Überblendung ab {resolved.crossfade_start:.2f} s "
-                f"({resolved.fade_duration:.2f} s)\n"
-                "Leere Felder erben weiterhin die aktuellen Titelwerte."
-                f"{warning}"
-            )
-        )
-
-    def _adopt_title_values(self) -> None:
-        try:
-            state = self._controller.adopt_title_cues_for_queue(self._queue_id)
-        except ValueError as exc:
-            self._error.configure(text=str(exc))
-            return
-        self._replace_fields(state)
-
-    def _reset_queue_values(self) -> None:
-        try:
-            state = self._controller.reset_queue_cues(self._queue_id)
-        except ValueError as exc:
-            self._error.configure(text=str(exc))
-            return
-        self._replace_fields(state)
-
-    def _use_safe_defaults(self) -> None:
-        state = self._controller.queue_cue_state(self._queue_id)
-        resolved = state.resolved
-        for entry, value in (
-            (self._cue_in, resolved.cue_in),
-            (self._cue_out, resolved.cue_out),
-            (self._fade, resolved.fade_duration),
-        ):
-            CuePointDialog._replace(entry, f"{value:.3f}")
-        self._error.configure(
-            text="Sichere Werte eingesetzt. Zum dauerhaften Übernehmen noch speichern."
-        )
-
-    def _replace_fields(self, state: Any) -> None:
-        for entry, value in (
-            (self._cue_in, state.cue_in_override),
-            (self._cue_out, state.cue_out_override),
-            (self._fade, state.fade_duration_override),
-        ):
-            CuePointDialog._replace(entry, "" if value is None else f"{value:.3f}")
-        self._error.configure(text="")
-        self._show_effective(state)
 
 
 class SilentDialog(ctk.CTkToplevel):  # type: ignore[misc]
