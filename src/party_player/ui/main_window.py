@@ -119,6 +119,7 @@ from party_player.ui.selection_rule_settings_dialog import SelectionRuleSettings
 from party_player.ui.automatic_selection_preview_dialog import AutomaticSelectionPreviewDialog
 from party_player.ui.playlist_cue_dialog import PlaylistCueDialog
 from party_player.controllers.playlist_cue_controller import PlaylistCueController
+from party_player.controllers.queue_cue_controller import QueueCueController
 from party_player.ui.automatic_selection_plan_dialog import AutomaticSelectionPlanDialog
 from party_player.ui.dirty_row_scheduler import DirtyRowScheduler, RenderBatchStatistics
 from party_player.performance_monitor import PerformanceMonitor
@@ -452,6 +453,9 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         self._playlist_cue_controller: PlaylistCueController | None = None
         self._playlist_cue_dialog: PlaylistCueDialog | None = None
         self._playlist_cue_opening = False
+        self._queue_cue_controller: QueueCueController | None = None
+        self._queue_cue_dialog: QueueCueDialog | None = None
+        self._queue_cue_opening = False
         self._loudness_controller: LoudnessController | None = None
         self._metadata_analysis: MetadataAnalysisService | None = None
         self._queue_tooltips: list[Tooltip] = []
@@ -6017,14 +6021,33 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
         ):
             self._controller.move_prepared_queue_track(queue_id, direction)
 
+    def bind_queue_cue_controller(self, controller: QueueCueController) -> None:
+        """Share the independent audition worker with the queue-scoped editor."""
+        self._queue_cue_controller = controller
+
     def _edit_queue_cues(self, queue_id: int) -> None:
-        if self._controller is None:
+        if self._controller is None or self._queue_cue_controller is None:
             return
+        if self._queue_cue_opening:
+            return
+        current = self._queue_cue_dialog
+        if current is not None and current.winfo_exists():
+            current.lift()
+            current.focus_set()
+            return
+        self._queue_cue_opening = True
         try:
-            dialog = QueueCueDialog(self, self._controller, queue_id)
-            self.wait_window(dialog)
+            self._queue_cue_dialog = QueueCueDialog(
+                self,
+                self._controller,
+                queue_id,
+                preview_controller=self._queue_cue_controller,
+                submit=self._controller.load_track_editor_view_model,
+            )
         except ValueError as exc:
             show_silent_message(self, "Queue-Cues", str(exc), error=True)
+        finally:
+            self._queue_cue_opening = False
 
     def _move_queue(self, queue_id: int, direction: int) -> None:
         if self._controller is not None:
