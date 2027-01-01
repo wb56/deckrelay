@@ -35,6 +35,12 @@ Die Startzusammenfassung nennt Starttitel, wartende und voraussichtlich spielbar
 Titel sowie erkennbare Regelblockaden. Nach dem Start lädt DeckRelay den Folgetitel
 auf das freie Deck und wechselt abwechselnd zwischen Deck A und Deck B.
 
+Im Dialog **Automatik starten?** lässt sich ein wegen Titel- oder Interpretenwiederholung
+blockierter Queue-Eintrag auswählen und mit **Trotzdem abspielen** freigeben. Die
+Startvorschau aktualisiert sich sofort. Erst **Automatik starten** übernimmt die Freigabe
+für diesen Eintrag; **Abbrechen**, Escape oder das Schließen des Dialogs verwerfen sie.
+Der Wiederholungsschutz für andere Einträge und alle anderen Sperrgründe bleiben aktiv.
+
 ## Pause, Fortsetzen und manuelle Eingriffe
 
 ### Fortlaufende Auswahl und Mindestvorrat

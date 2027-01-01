@@ -945,6 +945,8 @@ class QueueService:
     def preview_candidate_decisions(
         self,
         entries: list[QueueEntry],
+        *,
+        repetition_overrides: frozenset[int] = frozenset(),
     ) -> dict[int, tuple[Track | None, SelectionDecision]]:
         """Evaluate a complete start preview on one shared SQLite connection."""
 
@@ -960,7 +962,12 @@ class QueueService:
                         else self._selection_service.evaluate(
                             entry,
                             track,
-                            relaxed_codes=self._candidate_relaxation(entry)[1],
+                            relaxed_codes=self._candidate_relaxation(entry)[1]
+                            | (
+                                frozenset({"TRACK_REPETITION", "ARTIST_REPETITION"})
+                                if entry.queue_id in repetition_overrides
+                                else frozenset()
+                            ),
                         )
                     ),
                 )

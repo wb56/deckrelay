@@ -2943,12 +2943,15 @@ class MainController:
         *,
         from_selected: bool = False,
         skip_earlier: bool = True,
+        repetition_overrides: frozenset[int] = frozenset(),
     ) -> None:
         """Start queue playback, normally from the first waiting entry.
 
         Queue selection is primarily a navigation concept.  It only changes the
         automatic starting point when the caller explicitly requests that behavior.
         This prevents a stale or incidental selection from silently skipping tracks.
+        Staged repetition releases are revalidated before being persisted per entry;
+        any stale or otherwise blocked release rejects the start without granting it.
         """
         if self._recovery_return_gate_required():
             assessment = self.assess_recovery_return()
@@ -2991,6 +2994,33 @@ class MainController:
             )
             self._show_automatic_status("ready", "Queue ist leer")
             return
+        if repetition_overrides:
+            entries = self._automatic_start_entries(from_selected, skip_earlier)
+            decisions = self._queue_service.preview_candidate_decisions(entries)
+            allowed = self._queue_service.preview_candidate_decisions(
+                entries, repetition_overrides=repetition_overrides
+            )
+            if self._repetition is None or any(
+                queue_id not in decisions
+                or decisions[queue_id][1].code not in {"TRACK_REPETITION", "ARTIST_REPETITION"}
+                or not allowed[queue_id][1].accepted
+                for queue_id in repetition_overrides
+            ):
+                self._view.show_queue_warning(
+                    "Freigabe nicht mehr möglich. Bitte die Startvorschau erneut öffnen."
+                )
+                return
+            for queue_id in repetition_overrides:
+                self._queue_service.record_audit_event(
+                    "REPETITION_OVERRIDE",
+                    entity_type="QUEUE",
+                    entity_id=queue_id,
+                    details={
+                        "reason": "OPERATOR_PLAY_ANYWAY",
+                        "skip_code": decisions[queue_id][1].code,
+                    },
+                )
+                self._repetition.allow_queue_entry(queue_id)
         was_paused = self._automatic_run_paused
         self._automatic_run_paused = False
         self._automatic_pause_reason = None
@@ -3055,28 +3085,53 @@ class MainController:
         skip_earlier: bool = True,
     ) -> str:
         """Describe the non-mutating queue/rule preview shown before automatic start."""
+        return self.automatic_start_preview(from_selected=from_selected, skip_earlier=skip_earlier)[
+            0
+        ]
+
+    def _automatic_start_entries(self, from_selected: bool, skip_earlier: bool) -> list[QueueEntry]:
+        entries = [
+            entry
+            for entry in self._queue_service.entries()
+            if entry.status in {QueueStatus.WAITING, QueueStatus.READY}
+        ]
+        if from_selected and self._selected_queue_entry_id is not None:
+            selected = self._queue_service.entry(self._selected_queue_entry_id)
+            if selected is not None:
+                if skip_earlier:
+                    entries = [entry for entry in entries if entry.position >= selected.position]
+                else:
+                    entries = [selected] + [
+                        entry for entry in entries if entry.queue_id != selected.queue_id
+                    ]
+        return entries
+
+    def automatic_start_preview(
+        self,
+        *,
+        from_selected: bool = False,
+        skip_earlier: bool = True,
+        repetition_overrides: frozenset[int] = frozenset(),
+    ) -> tuple[str, list[tuple[int, str]]]:
+        """Preview staged entry-specific releases without changing queue or policy.
+
+        Return the summary and repetition-blocked entries offered for release.
+        Releases take effect only when passed to ``start_automatic_queue``.
+        All other selection rules remain active, including after a staged release.
+        """
         with self._performance.measure(
             "automatic_start.summary",
             warning_threshold_ms=50.0,
         ):
-            entries = [
-                entry
-                for entry in self._queue_service.entries()
-                if entry.status in {QueueStatus.WAITING, QueueStatus.READY}
-            ]
-            if from_selected and self._selected_queue_entry_id is not None:
-                selected = self._queue_service.entry(self._selected_queue_entry_id)
-                if selected is not None:
-                    if skip_earlier:
-                        entries = [
-                            entry for entry in entries if entry.position >= selected.position
-                        ]
-                    else:
-                        entries = [selected] + [
-                            entry for entry in entries if entry.queue_id != selected.queue_id
-                        ]
-
-            previews = self._queue_service.preview_candidate_decisions(entries)
+            entries = self._automatic_start_entries(from_selected, skip_earlier)
+            previews = (
+                self._queue_service.preview_candidate_decisions(
+                    entries, repetition_overrides=repetition_overrides
+                )
+                if repetition_overrides
+                else self._queue_service.preview_candidate_decisions(entries)
+            )
+            releases: list[tuple[int, str]] = []
             blocked: list[tuple[QueueEntry, str]] = []
             playable: list[QueueEntry] = []
             for entry in entries:
@@ -3085,8 +3140,31 @@ class MainController:
                     playable.append(entry)
                 else:
                     blocked.append((entry, decision.reason or decision.code))
+                    if (
+                        self._repetition is not None
+                        and decision.code in {"TRACK_REPETITION", "ARTIST_REPETITION"}
+                        and entry.queue_id not in repetition_overrides
+                    ):
+                        track = previews[entry.queue_id][0]
+                        releases.append(
+                            (
+                                entry.queue_id,
+                                f"{entry.position}. {track.title if track else entry.track_id}",
+                            )
+                        )
 
             start_entry = playable[0] if playable else None
+            if releases:
+                release_ids = frozenset(queue_id for queue_id, _label in releases)
+                released = self._queue_service.preview_candidate_decisions(
+                    [entry for entry in entries if entry.queue_id in release_ids],
+                    repetition_overrides=release_ids,
+                )
+                releases = [
+                    (queue_id, label)
+                    for queue_id, label in releases
+                    if released[queue_id][1].accepted
+                ]
             loaded_start_deck = self._loaded_automatic_start_deck()
             start_track = (
                 previews[start_entry.queue_id][0]
@@ -3114,7 +3192,7 @@ class MainController:
                     )
                 if len(blocked) > 5:
                     lines.append(f"• … und {len(blocked) - 5} weitere")
-            return "\n".join(lines)
+            return "\n".join(lines), releases
 
     def _loaded_automatic_start_deck(self) -> DeckController | None:
         """Return already prepared manual media that can seed an automatic restart."""
