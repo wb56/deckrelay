@@ -1970,6 +1970,98 @@ class QueueCueDialog(ctk.CTkToplevel):  # type: ignore[misc]
         self._show_effective(state)
 
 
+class AutomaticStartDialog(ctk.CTkToplevel):  # type: ignore[misc]
+    """Keep repetition releases local until the operator confirms automatic start."""
+
+    def __init__(
+        self,
+        parent: Any,
+        preview: Callable[[frozenset[int]], tuple[str, list[tuple[int, str]]]],
+    ) -> None:
+        super().__init__(parent)
+        self.result: frozenset[int] | None = None
+        self._overrides: frozenset[int] = frozenset()
+        self._preview = preview
+        self._choices: dict[str, int] = {}
+        self.title("Automatik starten?")
+        self.transient(parent)
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        bind_dialog_escape(self, self._cancel)
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        body = ctk.CTkScrollableFrame(self)
+        body.grid(row=0, column=0, sticky="nsew", padx=12, pady=12)
+        body.grid_columnconfigure(0, weight=1)
+        self._summary = ctk.CTkLabel(body, text="", justify="left", anchor="w")
+        self._summary.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
+        body.bind(
+            "<Configure>",
+            lambda event: self._summary.configure(wraplength=max(120, event.width - 32)),
+        )
+        self._release_frame = ctk.CTkFrame(body, fg_color="transparent")
+        self._release_frame.grid(row=1, column=0, sticky="ew", padx=8, pady=8)
+        self._release_frame.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            self._release_frame, text="Wiederholungsschutz für einen Titel freigeben:"
+        ).grid(row=0, column=0, sticky="w")
+        self._selection = ctk.CTkOptionMenu(
+            self._release_frame, values=[""], dynamic_resizing=False
+        )
+        self._selection.grid(row=1, column=0, sticky="ew", pady=6)
+        ctk.CTkButton(
+            self._release_frame, text="Trotzdem abspielen", command=self._release_selected
+        ).grid(row=2, column=0, sticky="w")
+        ctk.CTkLabel(
+            body,
+            text="Freigaben gelten erst beim Start. Andere Sperrgründe bleiben aktiv.",
+            wraplength=320,
+            justify="left",
+        ).grid(row=2, column=0, sticky="w", padx=8, pady=8)
+        buttons = ctk.CTkFrame(self, fg_color="transparent")
+        buttons.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
+        buttons.grid_columnconfigure((0, 1), weight=1)
+        ctk.CTkButton(buttons, text="Abbrechen", command=self._cancel).grid(
+            row=0, column=0, padx=4, sticky="ew"
+        )
+        ctk.CTkButton(buttons, text="Automatik starten", command=self._confirm).grid(
+            row=0, column=1, padx=4, sticky="ew"
+        )
+        self._refresh()
+        # Preferred size only; clamp to the current work area and scroll long content.
+        apply_responsive_dialog_geometry(
+            self, parent, preferred_size=(560, 530), minimum_size=(360, 260)
+        )
+        self.grab_set()
+        self.focus_force()
+
+    def _refresh(self) -> None:
+        summary, entries = self._preview(self._overrides)
+        self._summary.configure(text=summary)
+        self._choices = {label: queue_id for queue_id, label in entries}
+        if self._choices:
+            values = list(self._choices)
+            self._selection.configure(values=values)
+            self._selection.set(values[0])
+            self._release_frame.grid()
+        else:
+            self._release_frame.grid_remove()
+
+    def _release_selected(self) -> None:
+        queue_id = self._choices.get(self._selection.get())
+        if queue_id is not None:
+            self._overrides = self._overrides | {queue_id}
+            self._refresh()
+
+    def _confirm(self) -> None:
+        self.result = self._overrides
+        release_dialog(self)
+        self.destroy()
+
+    def _cancel(self) -> None:
+        release_dialog(self)
+        self.destroy()
+
+
 class SilentDialog(ctk.CTkToplevel):  # type: ignore[misc]
     """Modal CustomTkinter dialog without native message-box sounds."""
 

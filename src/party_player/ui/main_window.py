@@ -143,6 +143,7 @@ from party_player.backup_restore_controller import (
     BackupRestoreUiResult,
 )
 from party_player.ui.dialogs import (
+    AutomaticStartDialog,
     ask_silent_yes_no,
     ask_silent_yes_no_cancel,
     CuePointDialog,
@@ -6803,19 +6804,22 @@ class MainWindow(ctk.CTk):  # type: ignore[misc]
                         "Ja = mit sichtbarem Grund überspringen\n"
                         "Nein = wartend behalten und nach dem ausgewählten Titel abspielen",
                     )
-            summary = self._controller.automatic_start_summary(
-                from_selected=from_selected,
-                skip_earlier=skip_earlier,
-            )
-            if not ask_silent_yes_no(
+            preview = self._controller.automatic_start_preview
+            dialog = AutomaticStartDialog(
                 self,
-                "Automatik starten?",
-                summary + "\n\nSoll die Automatik mit diesen Einstellungen gestartet werden?",
-            ):
+                lambda overrides: preview(
+                    from_selected=from_selected,
+                    skip_earlier=skip_earlier,
+                    repetition_overrides=overrides,
+                ),
+            )
+            self.wait_window(dialog)
+            if dialog.result is None:
                 return
             self._controller.start_automatic_queue(
                 from_selected=from_selected,
                 skip_earlier=skip_earlier,
+                repetition_overrides=dialog.result,
             )
 
     def _pause_automatic_from_queue(self) -> None:
